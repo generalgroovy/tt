@@ -12,6 +12,18 @@ python -m http.server 8080
 
 Open `http://localhost:8080` in a modern browser. HTTP is required for JavaScript modules. There is no npm installation or multiplayer service.
 
+## Architecture and design
+
+The useful starting point for a rally is [src/main.js](src/main.js). Each animation frame advances the [game state](src/game.js), synchronises practice and upgrade controls, then asks the [renderer](src/render.js) to draw the result.
+
+**Follow a fast ball through a block.** A ball can start one frame on the left of a thin block and end on the right. Checking just its final position would miss the collision.
+
+- [collision.js](src/collision.js) exposes `sweepCircleRect()` to test the path from the previous centre to the current one.
+- [skill-depth.js](src/skill-depth.js) compares contact times, selects the earliest hit and handles an overlapping moving block. The first contact along the path wins even if that block comes last in the array.
+- The same module uses collision checks in `serveGuide()` to stop the projected path at a contact. The guide and the moving ball therefore share a geometric test.
+
+**Where to change a rule.** The entry point imports modules that extend `Game.prototype` and `Renderer.prototype`. Check the import order before editing a base method, since a later module can wrap or replace it. [Upgrade choices and caps](src/upgrade-model.js) are separate from the controls, so they can be exercised in [model tests](tests/upgrades.test.cjs) without drawing the arena.
+
 ## Controls
 
 | Input | Action |
