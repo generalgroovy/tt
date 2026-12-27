@@ -51,6 +51,12 @@ html, body {
 #paddleControls { position: fixed; bottom: 0; left: 0; right: 0; z-index: 3; min-height: 172px; padding: 6px max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)); background: #080f20; display: grid; align-content: end; gap: 6px; }
 .control-row { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; max-width: 620px; width: 100%; margin: 0 auto; }
 #paddleControls button[aria-pressed="true"] { border-color: #80f7ff; background: #194957; }
+#paddleControls[data-lesson="2"] :is(#angleLeft, #angleRight),
+#paddleControls[data-lesson="3"] [data-spin]:not([data-spin="0"]),
+#paddleControls[data-lesson="4"] #serveButton:enabled {
+  border-color: #80f7ff;
+  color: #80f7ff;
+}
 #paddleControls button:disabled { opacity: .45; cursor: default; }
 #practiceStatus { margin: 0 auto 4px; max-width: 620px; font-size: 14px; min-height: 36px; }
 #actionButton { bottom: 188px; }

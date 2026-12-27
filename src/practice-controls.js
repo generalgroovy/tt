@@ -1,12 +1,14 @@
 import { CFG } from './config.js';
 import { readSetting } from './storage.js';
 
+const SERVE_CHARGE = .35;
+
 export const LESSONS = [
-  '1 / 4 · Move your paddle: arrow keys, pointer or finger.',
+  '1 / 4 · Move the left paddle with arrows, mouse or drag.',
   '2 / 4 · Tilt the paddle with ↶ / ↷ or A / D.',
-  '3 / 4 · Choose Backspin or Topspin to charge a curved shot.',
-  '4 / 4 · Serve the charged ball and watch its curve.',
-  'Ready. Try different angles and spin; misses cost no health.'
+  '3 / 4 · Choose Backspin or Topspin, or hold A or D.',
+  '4 / 4 · Serve the charged ball. Tap Serve or press Space.',
+  'Ready. Try another shot or select Start game.'
 ];
 
 export function controlMessage(game, practice) {
@@ -48,7 +50,7 @@ export function installPractice(game) {
   game.saveBest = () => { if (!practice) return original.saveBest(); };
   game.updateSpinIntent = (dir,dt) => original.updateSpinIntent(dir || touchSpin,dt);
   game.launchFreeServe = () => {
-    const charged = Math.abs(game.spinIntent) >= .35;
+    const charged = Math.abs(game.spinIntent) >= SERVE_CHARGE;
     const served = original.launchFreeServe();
     if (served && charged && practice?.step === 3) practice.step = 4;
     return served;
@@ -61,7 +63,7 @@ export function installPractice(game) {
     else if (practice.step === 2 && Math.abs(game.spinIntent)>.6) {
       practice.step=3;
       game.prepareFreeServe();
-    }
+    } else if (practice.step === 3 && Math.abs(game.spinIntent)<SERVE_CHARGE) practice.step=2;
   };
   return {
     get active(){return Boolean(practice);},
@@ -98,20 +100,26 @@ export function installPracticeControls(game, canvas) {
     status.hidden=game.mode!=='playing';
     const instruction=controlMessage(game,practice);
     if(status.textContent!==instruction)status.textContent=instruction;
+    panel.dataset.lesson=practice.active&&!game.paused?String(practice.step+1):'';
     $('angleAuto').setAttribute('aria-pressed',String(!game.player?.angleLocked));
     $('serveButton').disabled=!game.freeServe||game.paused||Boolean(game.bossEnemyServeBall);
     $('pauseControl').textContent=game.paused?'Resume':'Pause';
     spinButtons.forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.spin)===practice.spin)));
   };
   // Editing controls retain focus for repeated keyboard adjustments. Only
-  // starting play or serving intentionally hands focus back to the arena.
+  // starting, resuming or serving hands focus back to the arena.
   const act=(fn,play=false)=>()=>{fn();sync();if(play)canvas.focus();};
   practiceButton.addEventListener('click',act(()=>practice.active?game.newRun():practice.start(),true));
   $('angleLeft').addEventListener('click',act(()=>practice.tilt(-1)));
   $('angleRight').addEventListener('click',act(()=>practice.tilt(1)));
   $('angleAuto').addEventListener('click',act(()=>{if(game.player)game.player.angleLocked=false;}));
   $('serveButton').addEventListener('click',act(()=>game.launchFreeServe(),true));
-  $('pauseControl').addEventListener('click',act(()=>{game.paused=!game.paused;game.keys.clear();game.syncButton();}));
+  $('pauseControl').addEventListener('click',act(()=>{
+    game.paused=!game.paused;
+    game.keys.clear();
+    game.syncButton();
+    if(!game.paused)canvas.focus();
+  }));
   spinButtons.forEach(button=>button.addEventListener('click',act(()=>practice.spinTo(Number(button.dataset.spin)))));
   const info=$('infoPanel');
   const skip=$('skipIntro');

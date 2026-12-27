@@ -26,7 +26,8 @@ function updatePointer(event, force = false) {
   const halfH = game.player ? game.player.h / 2 : 0;
   game.pointer.lastX = p.x;
   game.pointer.lastY = p.y;
-  if (force || moved) {
+  // A paused hover or resume tap must not queue a new paddle position.
+  if (!game.paused && (force || moved)) {
     game.pointer.active = true;
     game.pointer.x = Math.max(z.x1 + 6, Math.min(z.x2 - 6, p.x));
     game.pointer.y = Math.max(z.y1 + halfH, Math.min(z.y2 - halfH, p.y));
@@ -57,8 +58,29 @@ button.addEventListener('click', () => {
   else game.newRun();
   canvas.focus();
 });
-canvas.addEventListener('pointerdown', event => { const p = updatePointer(event, true); clickAt(p.x, p.y); canvas.focus(); event.preventDefault(); });
-canvas.addEventListener('pointermove', event => { updatePointer(event); event.preventDefault(); });
+// A finger must touch the court to aim. Only a tap should release a held serve.
+let serveTap = null;
+canvas.addEventListener('pointerdown', event => {
+  const p = updatePointer(event, true);
+  if (event.pointerType === 'touch' && game.mode === 'playing' && !game.paused && game.freeServe) {
+    serveTap = { id: event.pointerId, x: p.x, y: p.y };
+  } else clickAt(p.x, p.y);
+  canvas.focus();
+  event.preventDefault();
+});
+canvas.addEventListener('pointermove', event => {
+  const p = updatePointer(event);
+  if (serveTap?.id === event.pointerId && Math.hypot(p.x - serveTap.x, p.y - serveTap.y) > 8) serveTap = null;
+  event.preventDefault();
+});
+canvas.addEventListener('pointerup', event => {
+  if (serveTap?.id !== event.pointerId) return;
+  serveTap = null;
+  game.launchFreeServe();
+});
+canvas.addEventListener('pointercancel', event => {
+  if (serveTap?.id === event.pointerId) serveTap = null;
+});
 canvas.addEventListener('pointerleave', event => { if (event.pointerType !== 'mouse') game.pointer.active = false; });
 canvas.addEventListener('touchmove', event => event.preventDefault(), { passive: false });
 canvas.addEventListener('blur', () => game.keys.clear());

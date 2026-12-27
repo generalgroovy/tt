@@ -189,7 +189,7 @@ Renderer.prototype.hud = function hudMinimal() {
   ctx.fillText('You ' + g.player.hp + ' · Rival ' + Math.max(0,g.enemy.hp) + ' · Spin ' + Math.round(Math.abs(g.spinIntent)/1.18*100) + '%', g.W / 2, y + 49);
   // The native Serve control remains visible. Avoid duplicating its prompt over
   // the health HUD when the arena is short, as on landscape phones.
-  if (g.freeServe && !g.bossEnemyServeBall && g.H >= 300) { ctx.fillStyle = Colors.cyan; ctx.font = '900 15px sans-serif'; ctx.fillText('Tap / click / Space to serve', g.W / 2, g.H / 2 - 72); }
+  if (g.freeServe && !g.practiceMode && !g.bossEnemyServeBall && g.H >= 300) { ctx.fillStyle = Colors.cyan; ctx.font = '900 15px sans-serif'; ctx.fillText('Tap / click / Space to serve', g.W / 2, g.H / 2 - 72); }
   if (g.bossEnemyServeBall && g.H >= 300) { ctx.fillStyle = Colors.pink; ctx.font = '900 15px sans-serif'; ctx.fillText('receive', g.W / 2, g.H / 2 - 72); }
   if (g.dialogue) {
     const dw = Math.min(380, g.W - 36), dx = g.W - dw - 18, dy = 78, a = clamp(g.dialogue.life / g.dialogue.maxLife, 0, 1);
@@ -206,7 +206,15 @@ Renderer.prototype.hud = function hudMinimal() {
     lines.forEach((text, i) => ctx.fillText(text, dx + 12, dy + 24 + i * 17, dw - 24));
     ctx.globalAlpha = 1;
   }
-  g.notes.slice(-3).forEach((n, i) => { ctx.globalAlpha = clamp(n.life / n.maxLife, 0, 1); ctx.fillStyle = n.color; ctx.font = i === 2 ? '900 22px sans-serif' : '900 14px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(n.text, g.W / 2, g.H / 2 - 126 - i * 22); });
+  g.notes.slice(-3).forEach((n, i) => {
+    const y = g.H / 2 - 126 - i * 22;
+    if (g.practiceMode && y < 90) return; // The lesson below the court stays visible.
+    ctx.globalAlpha = clamp(n.life / n.maxLife, 0, 1);
+    ctx.fillStyle = n.color;
+    ctx.font = i === 2 ? '900 22px sans-serif' : '900 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(n.text, g.W / 2, y);
+  });
   ctx.restore();
 };
 
