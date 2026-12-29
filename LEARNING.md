@@ -1,0 +1,82 @@
+# Rebuild Quantum Pong
+
+The core design problem is making a fast rally predictable while the player switches between pointing, dragging, held keys, native controls and several balls in flight. Start with one serve. Everything else builds on the same rules.
+
+## Follow one shot
+
+1. In Practice, press a finger on the court while the ball is held. [input.js](src/input.js) records a pointer ID, start position and intended action. No ball moves yet.
+2. Drag 12 CSS pixels. The contact becomes an aim gesture for the rest of that press. The pointer target is mapped from the canvas rectangle to game coordinates and clamped to the left third. A second finger cannot take ownership.
+3. [main.js](src/main.js) advances a single clock. [Game.updatePlayer](src/game.js) moves the paddle, computes its velocity and updates tilt and spin. The renderer draws a short prediction made by [serveGuide](src/skill-depth.js) on a disposable ball.
+4. Release. A drag remains a drag. A fresh tap can call `launchFreeServe()`. It consumes the held serve and uses the same `serveBall()` calculation as the guide. A paused tap takes the resume branch and finishes there.
+5. On each simulation step the ball advances in substeps. A block contact selects the earliest time along the swept segment. The game reflects velocity, applies damage, awards points and may schedule a replacement. DOM controls observe the new state. They never calculate a bounce.
+
+To debug, set breakpoints in `activate`, `launchFreeServe` and `firstBlockContact`. Inspect the pointer intent, `freeServe`, ball velocity and `hit.t`. Pause before a tap and verify that the launch breakpoint is skipped. Release a drag after it returns to the starting position and verify the same result.
+
+## Source map and reading order
+
+| Order | Files | Responsibility |
+| --- | --- | --- |
+| 1 | [index.html](index.html), [main.js](src/main.js), [timing.js](src/timing.js) | One module entry, object construction, mode changes, resizing and frame scheduling |
+| 2 | [game.js](src/game.js), [config.js](src/config.js), [utils.js](src/utils.js) | Run state, levels, rules, AI, interactions, effects, constants and small math helpers |
+| 3 | [input.js](src/input.js), [practice-controls.js](src/practice-controls.js) | Input ownership, focus, cancellation, practice stages, tilt and latched spin |
+| 4 | [court.js](src/court.js), [skill-depth.js](src/skill-depth.js), [collision.js](src/collision.js) | Available space, obstacle density, path preview and contact geometry |
+| 5 | [render.js](src/render.js), [interface.js](src/interface.js), [styles.css](src/styles.css), [audio.js](src/audio.js) | Canvas drawing, scoreboard, dialog, responsive layout and Web Audio impacts |
+| 6 | [upgrade-model.js](src/upgrade-model.js), [upgrade-controls.js](src/upgrade-controls.js) | Legal rewards, previews, caps and native keyboard-accessible choices |
+| 7 | [storage.js](src/storage.js), [checkpoint.js](src/checkpoint.js) | Fallible storage access, validating data and replaying reward IDs |
+| 8 | [tests](tests), [CI](.github/workflows/browser-quality.yml), [assets](assets), [docs](docs) | Test doubles, browser flows, deployment inputs and historical reviews |
+
+`app.js` and `bootstrap.js` are older entry URLs that import the same main module. The previous overhaul, polish and hotfix URLs are retained for existing imports. Rules are defined on the Game class. The old installation order no longer chooses which function wins.
+
+## State and execution
+
+```text
+title ── Start, Practice or Continue ──► playing
+                                          ├─ Pause ⇄ Resume
+                                          ├─ player health depleted ──► gameover
+                                          └─ rival defeated ──► cleared ──► upgrade
+                                                                                ├─► playing
+                                                                                └─► victory
+```
+
+The boss gets a defense phase before the clear. Practice intercepts scoring and misses to prepare another serve. Pausing is a flag so a held ball, a rally and the boss windup can all freeze without copying state.
+
+The mutable Game owns a key Set, a pointer target, paddle records, ball and block arrays, modifiers and a sequence of chosen reward IDs. The Practice instance owns the lesson and latched spin. Browser adapters install callbacks for audio, geometry and persistence. Canvas is useful for many rapidly moving primitives. The DOM handles text, buttons, focus, scrolling and modal behavior.
+
+A frame may contain zero or more simulation steps. The clock caps backlog at six steps and takes fixed 1/120-second slices. A stall therefore drops elapsed time instead of replaying seconds of invisible action. The 60% setting scales elapsed time before stepping. No interpolation is needed for correctness, though displays above 120 Hz may repeat a frame.
+
+```text
+accumulator += min(elapsed, 6 × step) × speed
+while accumulator >= step
+    game.update(step)
+    accumulator -= step
+sync controls and draw the latest state
+```
+
+## Algorithms to understand
+
+- **Spin.** A perpendicular acceleration bends velocity. Charge, paddle motion, hit offset and tilt affect the return. The sign of travel is tracked independently of the last hitter. A split can inherit ownership while traveling in a different direction. The guide deliberately omits later rebounds, field noise and future obstacle movement.
+- **Collision.** Divide motion into up to nine substeps. For each block, reject a disjoint swept bounding box, then test rectangle faces and circular corners. Choose the smallest contact fraction in [0, 1]. For incoming velocity `v` and unit normal `n`, use `v − 2(v·n)n`. A tiny separation prevents immediate repetition. Paddle tests use a segment in paddle-local coordinates against an expanded box. Rapid rotation remains an approximation.
+- **Collections.** Scoring can replace the entire ball array, so iteration uses a snapshot and verifies membership. New split balls wait for their own update. Portals can link blocks cyclically.
+- **Progress.** Preview a reward on copies of modifiers and player state, apply the same caps as the real choice, and omit exhausted options. A score grant lets a fully upgraded run advance. A checkpoint stores only level, score, HP, shields and upgrade IDs. Replaying a validated list rebuilds the modifiers. This avoids serializing the object graph or storing executable behavior.
+- **Court geometry.** CSS reserves the scoreboard and control deck. ResizeObserver measures the remaining rectangle. Game units follow CSS pixels where possible, and device density changes only backing resolution. On short courts the paddle is limited to 55% of playable height. Shrinking a court can temporarily leave excess obstacles until they break.
+
+## Run, inspect and change
+
+Use the [README commands](README.md#check-the-game). There is no bundler. Use the browser's Network tab to check that modules load from the same origin. The [game harness](tests/game-harness.cjs) creates the real model with minimal canvas and button stand-ins. It removes obstacles for isolated tests. For full levels instantiate Game directly. In the browser suite, `testGame` exists only in the instrumented page.
+
+To add a relic, define its effect in config, register its unlock and family in the upgrade model, label and cap new stats, then check preview, actual choice and checkpoint restoration together. To change the pace, start with the clock speed choices. Changing physical constants alters trajectories and can invalidate predictions. To add an obstacle, cover its spawn weight, color, cue, collision effect, score and cleanup when nearby bombs remove it.
+
+The simulation uses randomness, local scores are editable and no server arbitrates results. Competitive replays would need seeded randomness and a versioned input stream. For a substantially larger game, split the model by stable rule boundaries such as ball interactions and level generation. Keep the frame loop and state ownership singular.
+
+## Build it again
+
+| Milestone | Independent acceptance check |
+| --- | --- |
+| 1. Draw two paddles on a resizable canvas | At 320 and 1366 px, the court lies between the scoreboard and controls |
+| 2. Add held input and one free serve | A drag, cancel, second touch or resume cannot release the serve |
+| 3. Add a fixed clock, walls and opponent | Simulate one second at 30, 60 and 144 Hz. All produce 120 model steps |
+| 4. Add swept collisions and spin | A shot crossing two blocks hits the nearest even after reversing the array |
+| 5. Add practice, bosses and drafts | Practice never saves. Pause freezes the boss. A choice advances exactly one round |
+| 6. Restore progress and add effects | Reload after a choice and compare score, HP, relics and the held serve. Block storage and repeat play |
+
+**Exercises.** Add a 70% time setting and prove one real second advances 84 fixed steps. Add a fifth practice target position and prove an inbound crossing leaves the count unchanged. Finally, add a reward that restores two HP up to the cap and prove a full-health player cannot be offered it. Keep each experiment in its own branch and use the smallest failing test first.

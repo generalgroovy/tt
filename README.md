@@ -1,71 +1,55 @@
 # Quantum Pong
 
-The preserved browser edition of `tt`: paddle combat with spin, branching balls, quantum-inspired obstacles and upgrade choices. This branch is **`codex/quantum-pong-refinement`**. Current `tt/main` contains the separate Relay Rift desktop game; do not merge this browser tree over it.
+[Play the browser game](https://generalgroovy.web.app/play/quantum-pong/) · [Portfolio](https://generalgroovy.web.app/apps/quantum-pong/) · [Learn and rebuild](LEARNING.md)
 
-## Run
+Defend the left side, aim around blocks and drain the rival's health. An angled return changes direction. A charged return curves, breaks tougher blocks and can hit harder. A run spans five training rounds followed by levels 0 through 100. Bosses at 0 and every tenth level get a second phase with their own serve.
 
-Clone or check out this branch, then serve its root with Python 3:
+![Quantum Pong title art](assets/orbit.png)
 
-```sh
-python -m http.server 8080
-```
+This is the single-player browser edition of [generalgroovy/tt on codex/quantum-pong-refinement](https://github.com/generalgroovy/tt/tree/codex/quantum-pong-refinement). The default branch contains Relay Rift. Keep the two releases separate. Quantum effects are arcade rules inspired by physics.
 
-Open `http://localhost:8080` in a modern browser. HTTP is required for JavaScript modules. There is no npm installation or multiplayer service.
+## Play locally
 
-## Architecture and design
+From a checkout of this branch, run `node tests/serve.cjs` with Node.js 22 or newer and open [127.0.0.1:8080](http://127.0.0.1:8080/). Pass a different port as an argument if needed. No package install or build is required to play. The game uses ES modules and needs HTTP. It also works through `python -m http.server 8080 --bind 127.0.0.1` from the project root.
 
-The useful starting point for a rally is [src/main.js](src/main.js). Each animation frame advances the [game state](src/game.js), synchronises practice and upgrade controls, then asks the [renderer](src/render.js) to draw the result.
+Select **Practice** to learn movement, tilt, charge and serving in four actions. Then aim through a sequence of gold rings. A miss returns the ball to you. Health, best score and the saved run are safe. Choose **Start game** when ready.
 
-**Follow a fast ball through a block.** A ball can start one frame on the left of a thin block and end on the right. Checking just its final position would miss the collision.
-
-- [collision.js](src/collision.js) exposes `sweepCircleRect()` to test the path from the previous centre to the current one.
-- [skill-depth.js](src/skill-depth.js) compares contact times, selects the earliest hit and handles an overlapping moving block. The first contact along the path wins even if that block comes last in the array.
-- The same module uses collision checks in `serveGuide()` to stop the projected path at a contact. The guide and the moving ball therefore share a geometric test.
-
-**Where to change a rule.** The entry point imports modules that extend `Game.prototype` and `Renderer.prototype`. Check the import order before editing a base method, since a later module can wrap or replace it. [Upgrade choices and caps](src/upgrade-model.js) are separate from the controls, so they can be exercised in [model tests](tests/upgrades.test.cjs) without drawing the arena.
-
-## Controls
-
-| Input | Action |
+| Action | Controls |
 | --- | --- |
-| Arrow keys, mouse or touch | Position the paddle inside the left side of the arena |
-| Tap, click or Space | Start / serve |
-| A/D (or Q/E) | Rotate the paddle and load spin |
-| W/S | Adjust the face angle |
-| Shift | Rotate faster |
-| L / X | Lock angle / return to movement angle |
-| 1 / 2 / 3 | Choose an offered upgrade |
-| P | Pause/resume |
-| R | Restart the run |
+| Move in the left third | Arrow keys, mouse movement or dragging |
+| Serve along the dotted guide | Tap, click, Space or Serve |
+| Tilt and load spin | Hold A/D or Q/E. Shift rotates faster |
+| Adjust tilt | W/S for fine adjustment, L to lock or unlock, X for automatic tilt |
+| Touch controls | ↶ / ↷ tilt by 15°. Backspin and Topspin keep charging until No spin |
+| Pause and resume | P, Esc or the Pause/Resume button. A paused court tap resumes only |
+| Upgrade | Click or tap a card, Tab then Enter/Space, or press its number |
+| Start over | R while the arena has focus |
 
-Arrow keys move in both dimensions; diagonal movement has the same speed as straight movement. Release to stay in place. Moving the pointer takes over again. Arrows previously duplicated angle controls; use A/D or Q/E to rotate, and W/S for fine angle adjustment. You can complete the four practice steps entirely with the keyboard.
+Drag beyond 8 CSS pixels to aim without serving. The guide previews the first part of the shot and stops at walls or blocks. Move quickly for a harder hit, then rest to restore stamina. Misses cost health unless protected by shields. During normal play, the last ball leaving the court triggers a new rally. The first shot of each round is yours.
 
-Losing window focus pauses an active game. Resume with the **Resume** button, P, or a click on the canvas. Holding P does not repeatedly toggle pause. Focused buttons keep native keyboard activation; browser modifier shortcuts do not trigger game actions. Tilt, spin and Pause/Resume controls retain keyboard focus for repeated adjustments; starting play and serving focus the arena. The on-screen tilt buttons change angle in 15-degree steps. **Auto angle** follows motion again. **Backspin / No spin / Topspin** latch the chosen charge, so touch play does not require holding two controls together. A short status explains whose serve it is, an active rally, or pause. Physical-phone ergonomics still need playtesting.
+**How to play** includes slower speeds, reduced effects and skipping training on future runs. Opening it or switching away pauses the court. Close the guide, then explicitly resume. Sound controls short synthesized impact effects. Fullscreen appears when supported.
 
-The run begins with five training rounds, then continues through level 100. Bosses appear at level 0 and every ten levels. A boss first receives your attacks, then briefly telegraphs its own serve. Pause freezes the windup and every simulation timer.
+## Progress
 
-The dotted serve guide shows the opening direction and spin curve, stopping before a wall or block. It does not predict the whole rally. Contact position, paddle angle and motion shape the return. Quick movement spends stamina; an exhausted contact loses up to 18% power, while the paddle still follows your pointer exactly. Rest, or use clean-hit upgrades, to recover stamina.
+Each upgrade saves the next round in the current browser. **Continue** restores the round, score, health, shields and upgrades. You get a newly generated field, fresh stamina and a held serve. Mid-rally positions, combos and pending upgrades are temporary. Starting a new game leaves the last checkpoint available until the next upgrade replaces it. Losing or winning a continued run clears its checkpoint.
 
-After a round, choose a **Control**, **Power** or **Survival** reward. Native cards show both the benefit and the actual change to your build; use touch, Enter/Space, or 1/2/3 even while a card has keyboard focus. Cards scroll on short screens. Simple rewards arrive first; advanced splits, entanglement, portals and field effects unlock later. Capped or already-owned single-use rewards are omitted. Quantum terminology describes playful game rules, not a scientific simulation.
+The best score and settings are local. When storage is blocked, play still works, but progress may disappear on reload. There are no accounts, analytics, external assets or cloud saves. The artwork is an original generated illustration packaged locally. The wordmark, icons and game rendering are drawn separately.
 
-## Practice
+## Check the game
 
-Choose **Practice · learn controls** beside the title-screen start action. Move the paddle, tilt it, charge spin and serve: four numbered instructions advance from the action actually performed. Practice has no blocks, unlimited health and no best-score writes; scoring past the opponent returns to a free serve. **Start game** exits practice into a clean normal run. The Info panel holds full controls and pauses active play when opened.
-
-## Saved data
-
-Only the best score (`thats-a-paddlin-best`) and skip-intro preference (`tap-skip-intro`) are stored in this browser. Current runs are not saved and there is no cloud sync. If storage is blocked, full or corrupt, play continues with an in-memory score and safe defaults; reload may lose those preferences.
-
-## Development
-
-Use **Node.js 22 or newer** (tested on Node 22 in CI). The model harness imports the shipped ES modules using Node's module syntax detection:
+Use Node.js 22 or newer. From a clean checkout run the following commands. In PowerShell, use `npm.cmd` and `npx.cmd` if script policy blocks the shell wrappers.
 
 ```sh
 node --test tests/*.test.cjs
+node tests/benchmark.cjs
+npm install --no-save --package-lock=false @playwright/test@1.58.2
+npx playwright install chromium
+node tests/browser-quality.cjs
+node tests/browser-smoke.cjs
 ```
 
-The 30 model/input/rendering tests cover true-contact spin discharge, swept paddle/block contacts, nearest-block ordering, rounded corner misses, arena walls, bounded time/speed, pause and boss timers, multiball transitions, meaningful upgrade effects, capped choices, practice, normalized keyboard movement, pointer handoff, control guidance, short-screen HUD and storage. The GitHub quality workflow also runs Chromium at 1366 × 768, 844 × 420, 390 × 844 and 320 × 844, including arena/control separation, short-height upgrade access and keyboard focus/serve isolation. It installs test dependencies only in CI; no package installation is needed to play. See [quality evidence](docs/PROJECT-QUALITY-2026-10-06.md), [UX iteration](docs/PROJECT-UX-2026-10-07.md) and [keyboard flow](docs/PROJECT-UX-FLOW-2026-10-07.md). These checks do not prove full level balance, physical phone ergonomics or rendered performance.
+The browser checks start a temporary loopback server and write to ignored `test-results/`. Set `BROWSER_CHANNEL` to an installed channel such as `chrome` or `msedge`. Set `ORIGIN` to a served game URL ending in a slash to use that build instead. The quality suite exposes the game only through a test-side route and forces the final hit to reach the draft. The smoke check plays an unchanged page. See [the review](docs/REVIEW.md) for what the checks establish.
 
-`src/main.js` imports the overhaul, playability, presentation and skill-depth patches in explicit order, then attaches practice and native upgrade controllers. The HTML has one entry script. `src/upgrade-model.js` owns unlocks, capped rewards and previews; `src/collision.js` owns swept block geometry. `src/app.js` remains a compatibility entry with finite-state repair and the same bootstrap. Do not load both entries as separate copies. The code still uses prototype patches; the tests load them in the shipped order.
+## Delivery
 
-Manual smoke check: start, serve, move and rotate, pause/resume, restart, and choose an upgrade. Repeat with browser storage disabled. Refresh ends the current run.
+The public runtime consists of `index.html`, `src/` and `assets/`. The GitHub workflow verifies this branch. Hosting is a separate, hash-pinned portfolio release. Stage only those runtime files under the portfolio's reviewed Quantum Pong overlay. Preserve the vendor snapshot. Verify the generated site diff, CI, live target and deployed bytes before synchronizing the overlay. Tests, private workspaces and local browser data have no place in that upload.
