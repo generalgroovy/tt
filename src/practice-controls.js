@@ -1,147 +1,162 @@
 import { CFG } from './config.js';
-import { readSetting } from './storage.js';
+import { clamp } from './utils.js';
 
-const SERVE_CHARGE = .35;
-
-export const LESSONS = [
+const SERVE_CHARGE = 0.35;
+const LESSONS = [
   '1 / 4 · Move the left paddle with arrows, mouse or drag.',
   '2 / 4 · Tilt the paddle with ↶ / ↷ or A / D.',
   '3 / 4 · Choose Backspin or Topspin, or hold A or D.',
   '4 / 4 · Serve the charged ball. Tap Serve or press Space.',
-  'Ready. Try another shot or select Start game.'
+  'Ready. Aim through the gold ring or select Start game.'
 ];
 
-export function controlMessage(game, practice) {
+// Practice shares the regular simulation. The game calls these hooks explicitly
+// so there is no second loop, replacement method or hidden practice timer.
+export class Practice {
+  #game;
+  constructor(game) {
+    this.#game = game;
+    this.reset();
+  }
+  reset() {
+    this.step = -1;
+    this.spin = 0;
+    this.targets = 0;
+  }
+  get active() {
+    return this.step >= 0;
+  }
+  start() {
+    this.#game.newRun(true);
+    this.step = 0;
+    this.x = this.#game.player.x;
+    this.y = this.#game.player.y;
+  }
+  spinTo(value) {
+    if (this.#game.paused) return;
+    this.spin = clamp(value, -1, 1);
+    if (!this.spin) this.#game.spinIntent = 0;
+  }
+  tilt(direction) {
+    const p = this.#game.player;
+    if (!p || this.#game.paused) return;
+    if (!p.angleLocked) p.manualAngle = p.angle;
+    p.angleLocked = true;
+    p.manualAngle = clamp(
+      p.manualAngle + (direction * Math.PI) / 12,
+      -CFG.paddle.maxAngle,
+      CFG.paddle.maxAngle
+    );
+  }
+  update() {
+    const g = this.#game,
+      p = g.player;
+    if (this.step === 0 && Math.hypot(p.x - this.x, p.y - this.y) > 25) this.step = 1;
+    else if (this.step === 1 && p.angleLocked && Math.abs(p.angle) > 0.15) this.step = 2;
+    else if (this.step === 2 && Math.abs(g.spinIntent) > 0.6) {
+      this.step = 3;
+      g.prepareFreeServe();
+    } else if (this.step === 3 && Math.abs(g.spinIntent) < SERVE_CHARGE) this.step = 2;
+  }
+  onServe() {
+    if (this.step === 3 && Math.abs(this.#game.spinIntent) >= SERVE_CHARGE) this.step = 4;
+  }
+  target() {
+    if (this.step !== 4) return null;
+    const { W, H } = this.#game;
+    return { x: W * 0.62, y: H * [0.5, 0.28, 0.72, 0.4, 0.6][this.targets % 5], r: clamp(H * 0.07, 16, 36) };
+  }
+  checkTarget(ball) {
+    const t = this.target();
+    if (!t || ball.prevX >= t.x || ball.x < t.x) return;
+    // Interpolate at the gate so a fast shot cannot jump over the target.
+    const y = ball.prevY + ((ball.y - ball.prevY) * (t.x - ball.prevX)) / (ball.x - ball.prevX);
+    if (Math.abs(t.y - y) > t.r) return;
+    this.targets++;
+    this.#game.cue?.('target');
+    this.#game.burst(t.x, t.y, '#ffdb68', 14);
+  }
+}
+
+export function installPractice(game) {
+  return game.practice;
+}
+
+export function controlMessage(game, practice = game.practice) {
   if (game.paused) return 'Paused · Resume when you are ready.';
   if (game.bossEnemyServeBall) return 'Opponent serving · Get ready to return the ball.';
-  if (practice.active) return LESSONS[practice.step] || '';
+  if (practice.active) return LESSONS[practice.step];
   return game.freeServe
     ? 'Your serve · Angle sets direction. Spin curves the ball.'
     : 'Rally · Return the ball to protect your health.';
 }
 
-// Practice wraps the same physics and input methods as a normal run.
-export function installPractice(game) {
-  let practice = null;
-  let touchSpin = 0;
-  const original = Object.fromEntries(['newRun','update','targetBlocks','hurtPlayer','hitEnemy','saveBest','updateSpinIntent','launchFreeServe','prepareFreeServe'].map(name=>[name,game[name].bind(game)]));
-  game.newRun = () => {
-    practice = null;
-    game.practiceMode = false;
-    touchSpin = 0;
-    game.levelClearLock = false;
-    game.bossEnemyServeBall = null;
-    game.enemyStaminaCarry = undefined;
-    game.enemyWaitCarry = undefined;
-    game.keys?.clear();
-    original.newRun();
+export function installPracticeControls(game, canvas, input) {
+  const practice = game.practice;
+  const $ = (id) => document.getElementById(id);
+  const panel = $('paddleControls'),
+    status = $('practiceStatus');
+  const spinButtons = [...document.querySelectorAll('[data-spin]')];
+  let lastUi = '';
+  const sync = () => {
+    const key = [
+      game.mode,
+      game.paused,
+      game.freeServe,
+      Boolean(game.bossEnemyServeBall),
+      game.player?.angleLocked,
+      practice.step,
+      practice.spin
+    ].join('|');
+    if (key === lastUi) return;
+    lastUi = key;
+    $('runButton').hidden = !(game.mode === 'playing' && practice.active);
+    const instruction = controlMessage(game);
+    if (status.textContent !== instruction) status.textContent = instruction;
+    panel.dataset.lesson = practice.active && !game.paused ? String(practice.step + 1) : '';
+    $('angleAuto').setAttribute('aria-pressed', String(!game.player?.angleLocked));
+    $('serveButton').disabled = !game.freeServe || game.paused || Boolean(game.bossEnemyServeBall);
+    $('pauseControl').textContent = game.paused ? 'Resume' : 'Pause';
+    $('pauseControl').classList.toggle('resuming', game.paused);
+    panel.querySelectorAll('.control-row button').forEach((button) => (button.disabled = game.paused));
+    spinButtons.forEach((button) =>
+      button.setAttribute('aria-pressed', String(Number(button.dataset.spin) === practice.spin))
+    );
   };
-  game.targetBlocks = () => practice ? 0 : original.targetBlocks();
-  game.prepareFreeServe = () => {original.prepareFreeServe();if(practice)game.notes=[];};
-  game.hurtPlayer = n => {
-    if (!practice) return original.hurtPlayer(n);
-    game.player.hp = game.player.maxHp;
-    game.prepareFreeServe();
-  };
-  game.hitEnemy = (...args) => {
-    if (!practice) return original.hitEnemy(...args);
-    game.prepareFreeServe();
-  };
-  game.saveBest = () => { if (!practice) return original.saveBest(); };
-  game.updateSpinIntent = (dir,dt) => original.updateSpinIntent(dir || touchSpin,dt);
-  game.launchFreeServe = () => {
-    const charged = Math.abs(game.spinIntent) >= SERVE_CHARGE;
-    const served = original.launchFreeServe();
-    if (served && charged && practice?.step === 3) practice.step = 4;
-    return served;
-  };
-  game.update = dt => {
-    original.update(dt);
-    if (!practice || game.paused) return;
-    if (practice.step === 0 && Math.hypot(game.player.x-practice.x,game.player.y-practice.y)>25) practice.step=1;
-    else if (practice.step === 1 && game.player.angleLocked && Math.abs(game.player.angle)>.15) practice.step=2;
-    else if (practice.step === 2 && Math.abs(game.spinIntent)>.6) {
-      practice.step=3;
-      game.prepareFreeServe();
-    } else if (practice.step === 3 && Math.abs(game.spinIntent)<SERVE_CHARGE) practice.step=2;
-  };
-  return {
-    get active(){return Boolean(practice);},
-    get step(){return practice?.step ?? -1;},
-    get spin(){return touchSpin;},
-    spinTo(value){touchSpin=Math.max(-1,Math.min(1,value));if(!touchSpin)game.spinIntent=0;},
-    tilt(direction){if(!game.player)return;game.player.angleLocked=true;game.player.manualAngle=Math.max(-CFG.paddle.maxAngle,Math.min(CFG.paddle.maxAngle,game.player.manualAngle+direction*Math.PI/12));},
-    start(){
-      game.newRun();
-      game.level=CFG.minLevel;
-      game.practiceMode=true;
-      practice={step:0,x:game.player.x,y:game.player.y};
-      game.enemy=game.makeEnemy();
-      game.blocks=[];game.previews=[];game.dialogue=null;game.notes=[];
-      game.prepareFreeServe();
-    }
-  };
-}
-
-export function installPracticeControls(game, canvas) {
-  const practice=installPractice(game);
-  const $=id=>document.getElementById(id);
-  const panel=$('paddleControls'), status=$('practiceStatus'), practiceButton=$('practiceButton');
-  const spinButtons=[...document.querySelectorAll('[data-spin]')];
-  let lastUi='';
-  const sync=()=>{
-    const key=[game.mode,game.paused,game.freeServe,Boolean(game.bossEnemyServeBall),game.player?.angleLocked,practice.active,practice.step,practice.spin].join('|');
-    if(key===lastUi)return;
-    lastUi=key;
-    panel.hidden=game.mode!=='playing';
-    practiceButton.hidden=game.mode==='playing'&&!practice.active;
-    practiceButton.textContent=practice.active?'Start game':'Practice · learn controls';
-    practiceButton.classList.toggle('title-practice',game.mode==='title');
-    status.hidden=game.mode!=='playing';
-    const instruction=controlMessage(game,practice);
-    if(status.textContent!==instruction)status.textContent=instruction;
-    panel.dataset.lesson=practice.active&&!game.paused?String(practice.step+1):'';
-    $('angleAuto').setAttribute('aria-pressed',String(!game.player?.angleLocked));
-    $('serveButton').disabled=!game.freeServe||game.paused||Boolean(game.bossEnemyServeBall);
-    $('pauseControl').textContent=game.paused?'Resume':'Pause';
-    spinButtons.forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.spin)===practice.spin)));
-  };
-  // Editing controls retain focus for repeated keyboard adjustments. Only
-  // starting, resuming or serving hands focus back to the arena.
-  const act=(fn,play=false)=>()=>{fn();sync();if(play)canvas.focus();};
-  practiceButton.addEventListener('click',act(()=>practice.active?game.newRun():practice.start(),true));
-  $('angleLeft').addEventListener('click',act(()=>practice.tilt(-1)));
-  $('angleRight').addEventListener('click',act(()=>practice.tilt(1)));
-  $('angleAuto').addEventListener('click',act(()=>{if(game.player)game.player.angleLocked=false;}));
-  $('serveButton').addEventListener('click',act(()=>game.launchFreeServe(),true));
-  $('pauseControl').addEventListener('click',act(()=>{
-    game.paused=!game.paused;
-    game.keys.clear();
-    game.syncButton();
-    if(!game.paused)canvas.focus();
-  }));
-  spinButtons.forEach(button=>button.addEventListener('click',act(()=>practice.spinTo(Number(button.dataset.spin)))));
-  const info=$('infoPanel');
-  const skip=$('skipIntro');
-  game.skipIntro=readSetting('tap-skip-intro')==='1';
-  skip.checked=game.skipIntro;
-  skip.addEventListener('change',()=>{if(skip.checked!==game.skipIntro)game.toggleSkipIntro();});
-  info.addEventListener('toggle',()=>{if(info.open&&game.mode==='playing'){game.paused=true;game.keys.clear();game.syncButton();sync();}});
-  window.addEventListener('keydown',event=>{
-    if(event.key==='Escape'&&info.open){event.preventDefault();info.open=false;info.querySelector('summary').focus();}
+  function bind(id, fn) {
+    $(id).addEventListener('click', () => {
+      fn();
+      sync();
+    });
+  }
+  bind('practiceButton', () => {
+    input.cancel();
+    practice.start();
   });
-  // Reserve space for touch controls instead of hiding the bottom of the arena.
-  const resize=game.resize.bind(game);
-  game.resize=()=>{
-    resize();
-    game.W=Math.max(280,innerWidth);
-    game.H=Math.max(180,innerHeight-224);
-    game.canvas.width=Math.floor(game.W*game.dpr);
-    game.canvas.style.width=game.W+'px';
-    game.canvas.height=Math.floor(game.H*game.dpr);
-    game.canvas.style.height=game.H+'px';
-    game.clampActors();
-  };
-  sync();
+  bind('runButton', () => {
+    input.cancel();
+    game.newRun();
+    canvas.focus();
+  });
+  bind('angleLeft', () => practice.tilt(-1));
+  bind('angleRight', () => practice.tilt(1));
+  bind('angleAuto', () => {
+    game.player.angleLocked = false;
+  });
+  bind('serveButton', () => {
+    input.cancel();
+    game.launchFreeServe();
+    canvas.focus();
+  });
+  bind('pauseControl', () => {
+    input.setPaused(!game.paused);
+    if (!game.paused) canvas.focus();
+  });
+  spinButtons.forEach((button) =>
+    button.addEventListener('click', () => {
+      practice.spinTo(Number(button.dataset.spin));
+      sync();
+    })
+  );
   return sync;
 }

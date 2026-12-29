@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 226" role="img" aria-label="Quantum Pong">
+  <defs>
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset=".54" stop-color="#f8fbff"/><stop offset="1" stop-color="#b9c9f3"/>
+    </linearGradient>
+    <linearGradient id="beam" x2="0" y2="1">
+      <stop stop-color="#aeffff"/><stop offset=".36" stop-color="#4bfaff"/><stop offset="1" stop-color="#03b6ef"/>
+    </linearGradient>
+    <g id="quantum" fill-rule="evenodd">
+      <path d="M13 0H66L79 13V57L74 62L85 78H61L56 71H13L0 58V13ZM21 18V53H45L37 42H55L58 46V18Z"/>
+      <path d="M87 0H109V53H141V0H163V58L150 71H100L87 58Z"/>
+      <path d="M165 71L193 0H225L253 71H230L226 59H192L188 71ZM198 42H220L209 13Z"/>
+      <path d="M258 0H283L317 40V0H338V71H314L279 31V71H258Z"/>
+      <path d="M346 0H420V18H394V71H372V18H346Z"/>
+      <path d="M427 0H449V53H481V0H503V58L490 71H440L427 58Z"/>
+      <path d="M512 71V0H539L561 37L583 0H610V71H589V30L569 63H553L533 30V71Z"/>
+    </g>
+    <g id="pong" fill-rule="evenodd">
+      <path d="M0 0H111L133 21V68L111 89H39V124H0ZM39 31V58H94V31Z"/>
+      <path d="M170 0H265L288 22V102L265 124H170L147 102V22ZM187 32V92H248V32Z"/>
+      <path d="M304 0H347L408 70V0H446V124H403L342 54V124H304Z"/>
+      <path d="M486 0H585L606 20V40H566V31H503V93H567V78H530V52H606V103L585 124H486L463 102V22Z"/>
+    </g>
+  </defs>
+  <g transform="translate(43 4) skewX(-11) scale(.946 1)">
+    <use href="#quantum" y="5" fill="#435385"/>
+    <use href="#quantum" fill="url(#ice)"/>
+    <use href="#pong" y="94" fill="#075cab"/>
+    <use href="#pong" y="88" fill="url(#beam)"/>
+  </g>
+</svg>

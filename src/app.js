@@ -1,4 +1,2 @@
-// Compatibility entry: share the main bootstrap instead of installing duplicate handlers.
-import './pro-overhaul.js';
-import './run-start-hotfix.js';
+// Legacy HTML entry. Share one startup path and one frame loop.
 import './main.js';

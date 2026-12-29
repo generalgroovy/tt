@@ -1,38 +1,200 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Quantum Pong</title>
-  <link rel="stylesheet" href="src/styles.css" />
-</head>
-<body>
-  <canvas id="game" tabindex="0" aria-label="Paddle arena. Arrow keys move; A and D tilt; Space serves; P pauses."></canvas>
-  <button id="actionButton" type="button">Start game</button>
-  <aside id="gameTools" aria-label="Game tools">
-    <button id="practiceButton" type="button">Practice · learn controls</button>
-    <details id="infoPanel"><summary>Info</summary><p>Move with arrow keys, your pointer or a finger. Angle sets the bounce direction; spin curves the ball. The dotted line shows the opening serve direction, stopping before an obstacle.</p><p>A / D rotates and charges spin; W / S fine-tunes the face. X restores automatic angle. Space serves; P pauses; R restarts. Touch controls latch spin until No spin is selected.</p><p>Score past the opponent to remove health. Strong spin damages blocks more. Quick movement spends stamina and softens contact power; rest or clean-hit upgrades recover it. Choose Control, Power or Survival rewards to shape a run. Bosses alternate attack and receive phases.</p><p>Practice has unlimited health and does not save a score. Choose Start game when ready. Quantum effects are game rules inspired by physics, not a scientific simulation.</p><label><input id="skipIntro" type="checkbox"> Skip calibration levels in normal games</label></details>
-  </aside>
-  <section id="paddleControls" aria-label="Paddle controls" hidden>
-    <p id="practiceStatus" role="status" hidden></p>
-    <div class="control-row" aria-label="Paddle angle">
-      <button id="angleLeft" type="button" aria-label="Tilt paddle counterclockwise">↶</button>
-      <button id="angleAuto" type="button" aria-pressed="true">Auto angle</button>
-      <button id="angleRight" type="button" aria-label="Tilt paddle clockwise">↷</button>
-      <button id="serveButton" type="button" aria-describedby="practiceStatus">Serve</button>
-    </div>
-    <div class="control-row" aria-label="Spin direction">
-      <button data-spin="-1" type="button" aria-pressed="false">Backspin</button>
-      <button data-spin="0" type="button" aria-pressed="true">No spin</button>
-      <button data-spin="1" type="button" aria-pressed="false">Topspin</button>
-      <button id="pauseControl" type="button">Pause</button>
-    </div>
-  </section>
-  <section id="upgradePanel" aria-labelledby="upgradeTitle" hidden>
-    <h1 id="upgradeTitle">Choose an upgrade</h1>
-    <p id="buildSummary"></p>
-    <div id="upgradeChoices"></div>
-  </section>
-  <script type="module" src="src/main.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#03041a" />
+    <title>Quantum Pong</title>
+    <link rel="icon" href="assets/atom.svg" />
+    <link rel="stylesheet" href="src/styles.css" />
+  </head>
+  <body data-mode="title">
+    <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="cup" viewBox="0 0 24 24">
+        <path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2v1q0 6 6 6m10-7h4v1q0 6-6 6m-4 3v5m-5 1h10" />
+      </symbol>
+      <symbol id="speaker" viewBox="0 0 24 24">
+        <path d="M11 4 5 9H2v6h3l6 5zM15 8q4 4 0 8m3-11q7 7 0 14" />
+      </symbol>
+      <symbol id="quiet" viewBox="0 0 24 24"><path d="M11 4 5 9H2v6h3l6 5zM16 9l6 6m0-6-6 6" /></symbol>
+      <symbol id="help" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9.5" />
+        <path d="M9 9a3 3 0 1 1 4.7 2.45Q12 12.5 12 14m0 3v.1" />
+      </symbol>
+      <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" /></symbol>
+      <symbol id="shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5" /></symbol>
+      <symbol id="target" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8" />
+        <circle cx="12" cy="12" r="2.5" />
+        <path d="M12 1v5m0 12v5M1 12h5m12 0h5" />
+      </symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18" /></symbol>
+    </svg>
+
+    <header id="utilities">
+      <div class="record">
+        <svg aria-hidden="true"><use href="#cup" /></svg><span>Best score</span
+        ><strong id="bestScore">000000</strong>
+      </div>
+      <button id="runButton" class="mini" type="button" hidden>Start game</button>
+      <div class="tools">
+        <button
+          id="infoButton"
+          type="button"
+          aria-label="How to play and settings"
+          aria-haspopup="dialog"
+          title="How to play and settings"
+        >
+          <svg aria-hidden="true"><use href="#help" /></svg><span>How to play</span>
+        </button>
+        <button
+          id="soundButton"
+          type="button"
+          aria-label="Sound effects"
+          aria-pressed="true"
+          title="Sound effects"
+        >
+          <svg aria-hidden="true"><use href="#speaker" /></svg>
+        </button>
+        <button id="fullscreen" type="button" aria-label="Enter fullscreen" title="Enter fullscreen">
+          <svg aria-hidden="true"><use href="#expand" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="home">
+      <div class="art" aria-hidden="true"></div>
+      <div class="menu">
+        <h1><img class="logo" src="assets/wordmark.svg" alt="Quantum Pong" width="624" height="226" /></h1>
+        <p class="end" id="result" role="status" hidden></p>
+        <div class="actions">
+          <button id="continueButton" type="button" class="primary" hidden>Continue</button>
+          <button id="actionButton" class="primary" type="button">Start game</button>
+          <button id="practiceButton" type="button" aria-label="Practice · learn controls">
+            <svg aria-hidden="true"><use href="#target" /></svg>Practice
+          </button>
+        </div>
+      </div>
+      <div class="keys" aria-label="Keyboard shortcuts">
+        <span><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> Move</span>
+        <span><kbd>A</kbd><kbd>D</kbd> Tilt &amp; spin</span>
+        <span><kbd>Space</kbd> Serve</span>
+        <span><kbd>P</kbd> Pause</span>
+      </div>
+      <p class="touch-tip">Drag to aim · Tap to serve</p>
+    </main>
+
+    <section id="match" aria-label="Game" hidden>
+      <header id="scoreboard">
+        <div class="side cyan">
+          <span>You <strong id="selfHp"></strong></span><i><b id="selfBar"></b></i>
+        </div>
+        <div class="center"><strong id="round"></strong><span id="score"></span></div>
+        <div class="side pink">
+          <span><strong id="rivalHp"></strong> Rival</span><i><b id="rivalBar"></b></i>
+        </div>
+      </header>
+      <div id="field">
+        <canvas
+          id="game"
+          tabindex="0"
+          aria-label="Paddle arena. Arrows move, A and D tilt, Space serves, P pauses."
+        ></canvas>
+        <div id="curtain" hidden>
+          <strong id="stateLabel">Paused</strong>
+          <button id="menuButton" type="button">Return to menu</button>
+        </div>
+      </div>
+      <section id="paddleControls" aria-label="Paddle controls">
+        <div class="message">
+          <p id="practiceStatus" role="status"></p>
+          <span id="eventText"></span>
+        </div>
+        <div class="deck">
+          <div class="control-row angle" role="group" aria-label="Paddle angle">
+            <button id="angleLeft" type="button" aria-label="Tilt paddle counterclockwise">↶</button>
+            <button id="angleAuto" type="button" aria-pressed="true">Auto angle</button>
+            <button id="angleRight" type="button" aria-label="Tilt paddle clockwise">↷</button>
+          </div>
+          <div class="control-row spin" role="group" aria-label="Spin direction">
+            <button data-spin="-1" type="button" aria-pressed="false">Backspin</button>
+            <button data-spin="0" type="button" aria-pressed="true">No spin</button>
+            <button data-spin="1" type="button" aria-pressed="false">Topspin</button>
+          </div>
+          <button id="serveButton" class="primary" type="button" aria-describedby="practiceStatus">
+            Serve
+          </button>
+          <button id="pauseControl" type="button">Pause</button>
+        </div>
+      </section>
+    </section>
+
+    <section id="upgradePanel" aria-labelledby="upgradeTitle" hidden>
+      <span class="overline" id="clearLabel">Round clear</span>
+      <h2 id="upgradeTitle">Choose an upgrade</h2>
+      <p id="buildSummary"></p>
+      <div id="upgradeChoices"></div>
+    </section>
+
+    <dialog id="infoPanel" aria-labelledby="guideTitle">
+      <form method="dialog">
+        <header>
+          <h2 id="guideTitle">How to play</h2>
+          <button aria-label="Close help" autofocus>
+            <svg aria-hidden="true"><use href="#close" /></svg>
+          </button>
+        </header>
+        <p>
+          Guard the left side. Score past the rival to drain its health. Break blocks for points and pick an
+          upgrade after each round.
+        </p>
+        <p id="fieldNote" hidden></p>
+        <dl>
+          <dt>Move</dt>
+          <dd>Use the arrows, move the mouse or drag in the court. You control the left third.</dd>
+          <dt>Serve</dt>
+          <dd>Follow the dotted line. Tap, click or press Space. A drag aims without serving.</dd>
+          <dt>Curve</dt>
+          <dd>
+            Hold A / D to tilt and charge spin. W / S adjusts the face. X restores automatic tilt. Spin adds
+            damage.
+          </dd>
+          <dt>Defend</dt>
+          <dd>
+            Return with the paddle. Rest to refill stamina for stronger shots. A boss gets a turn to serve.
+          </dd>
+          <dt>Pause</dt>
+          <dd>P or Esc pauses and resumes. R restarts on the court. Choose upgrades with 1, 2 or 3.</dd>
+        </dl>
+        <details>
+          <summary>Advanced controls and blocks</summary>
+          <p>
+            Q / E also rotates. Hold Shift to turn faster. L locks your current angle. Touch tilt moves 15°
+            per tap. A spin button keeps charging until you select No spin.
+          </p>
+          <p>
+            Double slits can split a ball. Linked balls share speed and spin. Portals move a ball across the
+            field. A core stuns the boss and gives you a shield when it breaks.
+          </p>
+        </details>
+        <p>
+          After an upgrade, Continue reloads that round with a fresh court. A new upgrade replaces the
+          previous save. Practice leaves it intact.
+        </p>
+        <h3>Game settings</h3>
+        <label
+          >Game speed
+          <select id="speed">
+            <option value="1">100%</option>
+            <option value="0.8">80%</option>
+            <option value="0.6">60%</option>
+          </select></label
+        >
+        <label><input id="reducedMotion" type="checkbox" />Reduce flashes and motion</label>
+        <label><input id="skipIntro" type="checkbox" />Skip five training rounds on new runs</label>
+        <button class="primary" id="gotIt">Done</button>
+      </form>
+    </dialog>
+    <script type="module" src="src/main.js"></script>
+  </body>
 </html>

@@ -1,8 +1,8 @@
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 export const rand = (min, max) => min + Math.random() * (max - min);
 export const pick = (items) => items[Math.floor(Math.random() * items.length)];
-export const speedOf = (body) => body ? Math.hypot(body.vx, body.vy) : 0;
-export const sign = (value) => value < 0 ? -1 : 1;
+export const speedOf = (body) => (body ? Math.hypot(body.vx, body.vy) : 0);
+export const sign = (value) => (value < 0 ? -1 : 1);
 
 export function circleRect(circle, rect) {
   const x = clamp(circle.x, rect.x, rect.x + rect.w);
@@ -18,13 +18,5 @@ export function roundPath(ctx, x, y, w, h, r) {
   ctx.arcTo(x + w, y + h, x, y + h, r);
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
-export function heartPath(ctx, x, y, s) {
-  ctx.beginPath();
-  ctx.moveTo(x, y + s * 0.35);
-  ctx.bezierCurveTo(x - s * 1.2, y - s * 0.55, x - s * 1.8, y + s * 0.55, x, y + s * 1.55);
-  ctx.bezierCurveTo(x + s * 1.8, y + s * 0.55, x + s * 1.2, y - s * 0.55, x, y + s * 0.35);
   ctx.closePath();
 }
