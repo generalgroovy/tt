@@ -205,6 +205,17 @@ dialog header button {
   border: solid currentColor;
   border-width: 2px 2px 0 0;
 }
+#home button:disabled,
+#utilities button:disabled {
+  cursor: wait;
+}
+#actionButton:disabled {
+  opacity: 1;
+}
+#actionButton:disabled::before,
+#actionButton:disabled::after {
+  content: none;
+}
 .actions .primary::before {
   content: '';
   width: 21px;

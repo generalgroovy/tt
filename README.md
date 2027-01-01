@@ -8,6 +8,8 @@ Defend the left side, bend shots around blocks and score past the rival. Your pa
 
 ## First minute
 
+Wait for **Loading…** to change to **Start game**. The menu becomes interactive as soon as the game is ready, including inside the portfolio preview. A challenge link opens its own setup dialog. If loading stalls, check your connection, allow JavaScript and reload. For a downloaded copy, [serve the folder over HTTP](#play-locally).
+
 1. Choose **Practice**. Move the cyan paddle, tilt it, load spin and serve. The prompt advances when the game sees each action. After the four steps, aim through the gold rings.
 2. Select **Pause → Return drill**. Press **Start** or Space for the first shot. Move the paddle into the incoming ball. Press **Next** for each new attempt. The first three shots are straight, then the angles change. After ten, **Retry** starts a fresh set. Pause again to return to **Aim practice**.
 3. Choose **Daily challenges → Precision** to test your aim or **Survival** to test your returns. Pick **Duel** for a single boss or **Boss rush** for three. Choose **Start game** for a full campaign. Practice and challenges leave your campaign checkpoint intact.
@@ -183,7 +185,7 @@ The browser scripts write evidence under ignored `test-results/`. By default the
 
 | Check | What a passing result establishes |
 | --- | --- |
-| [Smoke](tests/browser-smoke.cjs) | The unmodified page accepts settings, keyboard practice and a boss rally. |
+| [Smoke](tests/browser-smoke.cjs) | A delayed module keeps the menu disabled until the first tap can start a game. The unmodified page accepts settings, keyboard practice and a boss rally. |
 | [Quality](tests/browser-quality.cjs) and [touch](tests/browser-touch.cjs) | Controls, practice, pause, upgrades, focus, saves, touch scaling and rotation work at the tested sizes. |
 | [Duel](tests/browser-duel.cjs) and [arcade](tests/browser-arcade.cjs) | Check challenge outcomes, reload, replay seeking, recording deletion, run review and JSON export. These tests use page instrumentation to advance steps or arrange specific states. |
 | [Accessibility](tests/browser-access.cjs) | axe-core checks six screens at two sizes. Review the screenshots and `manualReview` entries separately, including text contrast over gradients. |
@@ -202,6 +204,7 @@ The benchmark compares collision candidate filtering on the current machine. It 
 | Touch | One relative sensitivity | Three gains, optional vertical movement and resize cancellation. In emulated touch at 1:1 scale, a 20 px swipe moved the target 20, 30 and 40 units. Real grip and latency remain unmeasured. |
 | Campaign | Standard recovery only | Across 24 paired simulations the controller won 1 standard run and 13 full-recovery runs. Median rounds cleared rose from 65 to 106. Standard runs matched the earlier build. This measures a controller. Player difficulty needs hands-on trials. |
 | Clarity | Stereo and volume | Individual cue previews, reduced competing sounds and captions. Twelve automated screen scans returned zero violations. The scans leave human review of contrast, tracking, keyboard comfort and listening. |
+| First tap on a slow connection | Six buttons could appear ready before the game loaded | The browser test holds back a dependency, checks that all six are disabled, releases it and starts and serves with the first two taps. |
 | Regression coverage | 73 unit tests and five browser scripts | 99 unit tests and seven browser scripts, including storage failures, legacy records and the new game flows. |
 
 ## Delivery

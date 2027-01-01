@@ -4,6 +4,38 @@ const { chromium, expect } = require('@playwright/test');
 const { mkdirSync } = require('node:fs');
 const assert = require('node:assert/strict');
 
+// Hold back a real dependency to reproduce a cold load in a fresh browser.
+// The HTML must not offer any actions until their listeners are installed.
+async function checkStartup(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const start = page.locator('#actionButton');
+  try {
+    await page.route('**/src/collision.js', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto(url, { waitUntil: 'commit' });
+    await expect(start).toBeVisible();
+    const actions = page.locator('#home button:visible, #utilities button:visible');
+    await expect(actions).toHaveCount(6);
+    await expect(actions.and(page.locator(':enabled'))).toHaveCount(0, { timeout: 1000 });
+    await expect(start).toHaveText('Loading…');
+    release();
+    await expect(start).toBeEnabled({ timeout: 15000 });
+    await expect(start).toHaveText('Start game');
+    await expect(actions.and(page.locator(':disabled'))).toHaveCount(0);
+    await start.tap();
+    await expect(page.locator('#serveButton')).toBeVisible();
+    await page.locator('#serveButton').tap();
+    await expect(page.locator('#practiceStatus')).toContainText('Rally');
+  } finally {
+    release();
+    await page.close();
+  }
+}
+
 (async () => {
   const local = process.env.ORIGIN ? null : await require('./serve.cjs').serve();
   const url = process.env.ORIGIN || 'http://127.0.0.1:' + local.address().port + '/';
@@ -19,6 +51,7 @@ const assert = require('node:assert/strict');
     if (message.type() === 'error') errors.push(message.text());
   });
   try {
+    await checkStartup(browser, url);
     await page.goto(url);
     await page.locator('#soundButton').click();
     await expect(page.locator('#soundButton')).toHaveAttribute('aria-pressed', 'false');
@@ -64,6 +97,7 @@ const assert = require('node:assert/strict');
         name,
         url,
         browser: browser.version(),
+        coldStart: true,
         preferences: true,
         keyboardPractice: true,
         bossRally: true,

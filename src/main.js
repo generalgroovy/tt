@@ -153,4 +153,16 @@ function frame(now) {
 
 game.syncButton();
 syncMode();
+// The menu can paint before nested modules arrive, especially in an iframe.
+// Enable only the six launch controls once the court and its listeners are ready.
+for (const id of [
+  'infoButton',
+  'soundButton',
+  'fullscreen',
+  'actionButton',
+  'duelButton',
+  'practiceButton'
+]) {
+  $(id).disabled = false;
+}
 requestAnimationFrame(frame);

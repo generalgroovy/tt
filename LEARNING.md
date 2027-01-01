@@ -30,6 +30,10 @@ To debug, set breakpoints in `activate`, `launchFreeServe` and `firstBlockContac
 
 `app.js` and `bootstrap.js` are older entry URLs that import the same main module. The previous overhaul, polish and hotfix URLs are retained for existing imports. Rules are defined on the Game class. The old installation order no longer chooses which function wins.
 
+### Why the menu waits for startup
+
+A browser can paint the title before the last module arrives. The HTML disables the six visible menu and utility buttons and shows **Loading…**. The head starts fetching the module graph early and preloads two modules on the path to collision detection. After installing listeners and synchronizing the menu, [main.js](src/main.js) enables those six controls. This avoids treating a tap during startup as a lost start command. The first [smoke check](tests/browser-smoke.cjs) holds back the collision module, inspects the disabled menu, releases the request and taps Start and Serve once each. It exercises the real code even on a fast local server.
+
 ## State and execution
 
 ```text
