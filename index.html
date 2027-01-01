@@ -62,80 +62,144 @@
       </div>
     </header>
 
-    <main id="home">
-      <div class="art" aria-hidden="true"></div>
-      <div class="menu">
-        <h1><img class="logo" src="assets/wordmark.svg" alt="Quantum Pong" width="624" height="226" /></h1>
-        <p class="end" id="result" role="status" hidden></p>
-        <div class="actions">
-          <button id="continueButton" type="button" class="primary" hidden>Continue</button>
-          <button id="actionButton" class="primary" type="button">Start game</button>
-          <button id="practiceButton" type="button" aria-label="Practice · learn controls">
-            <svg aria-hidden="true"><use href="#target" /></svg>Practice
-          </button>
+    <main>
+      <h1 class="sr-only">Quantum Pong</h1>
+      <section id="home" aria-label="Main menu">
+        <div class="art" aria-hidden="true"></div>
+        <div class="menu">
+          <img class="logo" src="assets/wordmark.svg" alt="Quantum Pong" width="624" height="226" />
+          <p class="end" id="result" role="status" hidden></p>
+          <div class="actions">
+            <button id="continueButton" type="button" class="primary" hidden>Continue</button>
+            <button id="actionButton" class="primary" type="button">Start game</button>
+            <button id="duelButton" type="button" aria-haspopup="dialog">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <circle cx="12" cy="14" r="8" />
+                <path d="M12 14l4-4M9 2h6m-3 0v4M5 8 3 6m16 2 2-2" /></svg
+              >Daily duel
+            </button>
+            <button id="practiceButton" type="button" aria-label="Practice · learn controls">
+              <svg aria-hidden="true"><use href="#target" /></svg>Practice
+            </button>
+          </div>
         </div>
-      </div>
-      <div class="keys" aria-label="Keyboard shortcuts">
-        <span><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> Move</span>
-        <span><kbd>A</kbd><kbd>D</kbd> Tilt &amp; spin</span>
-        <span><kbd>Space</kbd> Serve</span>
-        <span><kbd>P</kbd> Pause</span>
-      </div>
-      <p class="touch-tip">Drag to aim · Tap to serve</p>
+        <div class="keys" role="group" aria-label="Keyboard shortcuts">
+          <span><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> Move</span>
+          <span><kbd>A</kbd><kbd>D</kbd> Tilt &amp; spin</span>
+          <span><kbd>Space</kbd> Serve</span>
+          <span><kbd>P</kbd> Pause</span>
+        </div>
+        <p class="touch-tip">Drag to aim · Tap to serve</p>
+      </section>
+
+      <section id="match" aria-label="Game" hidden>
+        <header id="scoreboard">
+          <div class="side cyan">
+            <span>You <strong id="selfHp"></strong></span><i><b id="selfBar"></b></i>
+          </div>
+          <div class="center"><strong id="round"></strong><span id="score"></span></div>
+          <div class="side pink">
+            <span><strong id="rivalHp"></strong> Rival</span><i><b id="rivalBar"></b></i>
+          </div>
+        </header>
+        <div id="field">
+          <canvas
+            id="game"
+            tabindex="0"
+            aria-describedby="practiceStatus"
+            aria-label="Paddle arena. Arrows move, A and D tilt, Space serves, P pauses."
+            >Control the left paddle using the arrow keys. Press Space to serve or P to pause.</canvas
+          >
+          <div id="curtain" hidden>
+            <strong id="stateLabel">Paused</strong>
+            <button id="switchDrill" type="button" hidden>Return drill</button>
+            <button id="menuButton" type="button">Return to menu</button>
+          </div>
+        </div>
+        <section id="paddleControls" aria-label="Paddle controls">
+          <div class="message">
+            <p id="practiceStatus" role="status"></p>
+            <span id="eventText"></span>
+          </div>
+          <div class="deck">
+            <div id="playback" hidden>
+              <progress id="timeline" aria-label="Replay progress" max="1" value="0"></progress>
+              <div class="rates" role="group" aria-label="Playback speed">
+                <button type="button" data-rate="0.5" aria-pressed="false">0.5×</button>
+                <button type="button" data-rate="1" aria-pressed="true">1×</button>
+                <button type="button" data-rate="1.5" aria-pressed="false">1.5×</button>
+              </div>
+            </div>
+            <div class="control-row angle" role="group" aria-label="Paddle angle">
+              <button id="angleLeft" type="button" aria-label="Tilt paddle counterclockwise">↶</button>
+              <button id="angleAuto" type="button" aria-pressed="true">Auto angle</button>
+              <button id="angleRight" type="button" aria-label="Tilt paddle clockwise">↷</button>
+            </div>
+            <div class="control-row spin" role="group" aria-label="Spin direction">
+              <button data-spin="-1" type="button" aria-pressed="false">Backspin</button>
+              <button data-spin="0" type="button" aria-pressed="true">No spin</button>
+              <button data-spin="1" type="button" aria-pressed="false">Topspin</button>
+            </div>
+            <button id="serveButton" class="primary" type="button" aria-describedby="practiceStatus">
+              Serve
+            </button>
+            <button id="pauseControl" type="button">Pause</button>
+          </div>
+        </section>
+      </section>
+
+      <section id="upgradePanel" aria-labelledby="upgradeTitle" hidden>
+        <span class="overline" id="clearLabel">Round clear</span>
+        <h2 id="upgradeTitle">Choose an upgrade</h2>
+        <p id="buildSummary"></p>
+        <div id="upgradeChoices"></div>
+      </section>
+
+      <p id="announcer" class="sr-only" role="status" aria-atomic="true"></p>
     </main>
 
-    <section id="match" aria-label="Game" hidden>
-      <header id="scoreboard">
-        <div class="side cyan">
-          <span>You <strong id="selfHp"></strong></span><i><b id="selfBar"></b></i>
-        </div>
-        <div class="center"><strong id="round"></strong><span id="score"></span></div>
-        <div class="side pink">
-          <span><strong id="rivalHp"></strong> Rival</span><i><b id="rivalBar"></b></i>
-        </div>
-      </header>
-      <div id="field">
-        <canvas
-          id="game"
-          tabindex="0"
-          aria-label="Paddle arena. Arrows move, A and D tilt, Space serves, P pauses."
-        ></canvas>
-        <div id="curtain" hidden>
-          <strong id="stateLabel">Paused</strong>
-          <button id="menuButton" type="button">Return to menu</button>
-        </div>
-      </div>
-      <section id="paddleControls" aria-label="Paddle controls">
-        <div class="message">
-          <p id="practiceStatus" role="status"></p>
-          <span id="eventText"></span>
-        </div>
-        <div class="deck">
-          <div class="control-row angle" role="group" aria-label="Paddle angle">
-            <button id="angleLeft" type="button" aria-label="Tilt paddle counterclockwise">↶</button>
-            <button id="angleAuto" type="button" aria-pressed="true">Auto angle</button>
-            <button id="angleRight" type="button" aria-label="Tilt paddle clockwise">↷</button>
-          </div>
-          <div class="control-row spin" role="group" aria-label="Spin direction">
-            <button data-spin="-1" type="button" aria-pressed="false">Backspin</button>
-            <button data-spin="0" type="button" aria-pressed="true">No spin</button>
-            <button data-spin="1" type="button" aria-pressed="false">Topspin</button>
-          </div>
-          <button id="serveButton" class="primary" type="button" aria-describedby="practiceStatus">
-            Serve
+    <dialog id="duelPanel" aria-labelledby="duelTitle">
+      <form method="dialog" id="duelForm">
+        <header>
+          <span class="overline" id="duelKicker">Daily duel</span>
+          <button id="duelClose" type="button" aria-label="Close challenge">
+            <svg aria-hidden="true"><use href="#close" /></svg>
           </button>
-          <button id="pauseControl" type="button">Pause</button>
+        </header>
+        <h2 id="duelTitle">Beat the clock</h2>
+        <p id="duelBrief">
+          Beat both boss phases in 60 seconds. The clock starts on your serve. Save time and health for bonus
+          points.
+        </p>
+        <div id="duelStats" hidden></div>
+        <div class="duel-strip"><span id="courtName"></span><strong id="duelBest"></strong></div>
+        <div id="seedFields">
+          <label for="duelCode">Challenge code <span>Changes daily at 00:00 UTC</span></label>
+          <div class="code-row">
+            <input
+              id="duelCode"
+              maxlength="16"
+              spellcheck="false"
+              autocapitalize="characters"
+              autocomplete="off"
+              required
+              pattern="[a-zA-Z0-9][a-zA-Z0-9\-]{0,15}"
+              aria-describedby="codeHint"
+            />
+            <button type="button" id="today">Today</button>
+          </div>
+          <p id="codeHint">Use today's code or enter letters, digits and hyphens.</p>
         </div>
-      </section>
-    </section>
-
-    <section id="upgradePanel" aria-labelledby="upgradeTitle" hidden>
-      <span class="overline" id="clearLabel">Round clear</span>
-      <h2 id="upgradeTitle">Choose an upgrade</h2>
-      <p id="buildSummary"></p>
-      <div id="upgradeChoices"></div>
-    </section>
-
+        <button class="primary" type="submit" id="duelStart">Start duel</button>
+        <button id="watchReplay" type="button" hidden>Watch replay</button>
+        <div class="duel-options">
+          <button type="button" id="copyDuel">Copy link</button>
+          <button type="button" id="duelBack">Main menu</button>
+        </div>
+        <input id="linkText" readonly aria-label="Challenge link" hidden />
+        <p id="duelNotice" role="status"></p>
+      </form>
+    </dialog>
     <dialog id="infoPanel" aria-labelledby="guideTitle">
       <form method="dialog">
         <header>
@@ -178,8 +242,14 @@
           </p>
         </details>
         <p>
-          After an upgrade, Continue reloads that round with a fresh court. A new upgrade replaces the
-          previous save. Practice leaves it intact.
+          Recover 1 HP per round or 2 HP per boss clear. Continue restores the next round with a fresh court.
+          A new upgrade replaces the previous save. Practice leaves it intact.
+        </p>
+        <h3>Practice and daily play</h3>
+        <p>
+          Pause Practice to switch between aiming at gold rings and a ten-shot return drill. Daily duel uses a
+          fixed court and a separate local best. You can try again or watch your last completed attempt at
+          half, normal or 1.5× speed.
         </p>
         <h3>Game settings</h3>
         <label
@@ -190,8 +260,25 @@
             <option value="0.6">60%</option>
           </select></label
         >
+        <label><input id="relativeDrag" type="checkbox" />Move by dragging anywhere on touchscreens</label>
+        <p class="hint">
+          With this on, a thumb can steer from the right side. Vertical movement is amplified by 1.5×.
+        </p>
+        <label><input id="contrast" type="checkbox" />High-contrast court</label>
         <label><input id="reducedMotion" type="checkbox" />Reduce flashes and motion</label>
         <label><input id="skipIntro" type="checkbox" />Skip five training rounds on new runs</label>
+        <div id="soundSettings">
+          <h3>Sound effects</h3>
+          <label for="soundVolume"
+            >Volume <input type="range" min="0" max="100" step="5" id="soundVolume" value="80" /><span
+              id="volumeValue"
+              aria-hidden="true"
+              >80%</span
+            ></label
+          >
+          <label><input id="stereoCues" type="checkbox" />Position sounds across the court</label>
+          <button id="testSound" type="button">Test serve and return</button>
+        </div>
         <button class="primary" id="gotIt">Done</button>
       </form>
     </dialog>

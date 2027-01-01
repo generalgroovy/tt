@@ -43,6 +43,7 @@ export function installUpgradeControls(game, canvas) {
     document.getElementById('clearLabel').textContent =
       game.level < 0 ? 'Training round clear' : 'Level ' + game.level + ' clear';
     build.textContent = `Health ${game.player.hp}/${game.mods.maxHp} · Damage ${game.mods.damage} · Serve balls ${1 + game.mods.extraBalls}`;
+    if (game.recovered) build.textContent += ' · Restored ' + game.recovered + ' HP';
     draft.forEach((relic, index) => {
       const button = document.createElement('button');
       button.type = 'button';

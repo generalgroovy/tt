@@ -17,7 +17,10 @@ export function createClock(game) {
       accumulator = 0;
       return 0;
     }
-    accumulator += Math.min(elapsed, STEP * MAX_STEPS) * speed;
+    // Fast playback may request more than six steps per frame. Drop that
+    // excess too, so slowing the replay never flushes a hidden backlog.
+    const budget = STEP * MAX_STEPS;
+    accumulator += Math.min(budget, Math.min(elapsed, budget) * speed);
     const steps = Math.min(MAX_STEPS, Math.floor((accumulator + 1e-10) / STEP));
     accumulator = Math.max(0, accumulator - steps * STEP);
     for (let i = 0; i < steps; i++) game.update(STEP);

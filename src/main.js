@@ -1,3 +1,4 @@
+import { installDuels } from './duel-controls.js';
 import { installCheckpoint } from './checkpoint.js';
 import { Game } from './game.js';
 import { Renderer } from './render.js';
@@ -19,10 +20,41 @@ const advance = createClock(game);
 game.cue = installSound($('soundButton'));
 installSettings(game, input);
 installCheckpoint(game, $('continueButton'));
+const showResult = installDuels(game, input, returnHome);
 
 let lastMode,
   dirty = true;
+game.redraw = () => {
+  dirty = true;
+};
+let previousViewport,
+  starting = false;
 function resize() {
+  const area = $('field').getBoundingClientRect();
+  if (!area.width || !area.height) return;
+  const wide = window.innerWidth > window.innerHeight;
+  if (
+    previousViewport !== undefined &&
+    previousViewport !== wide &&
+    game.mode === 'playing' &&
+    !game.freeServe &&
+    !game.practiceMode &&
+    !starting
+  )
+    input.setPaused(true);
+  previousViewport = wide;
+  if (game.challenge) {
+    // The logical court is fixed for the challenge and its recording, even on rotation.
+    const { width, height } = game.challenge;
+    const scale = Math.min(area.width / width, area.height / height);
+    canvas.style.width = width * scale + 'px';
+    canvas.style.height = height * scale + 'px';
+    game.resize(width, height, scale * (window.devicePixelRatio || 1));
+    dirty = true;
+    return;
+  }
+  canvas.style.width = '';
+  canvas.style.height = '';
   const box = canvas.getBoundingClientRect();
   if (!box.width || !box.height) return;
   if (game.W !== Math.round(box.width) || game.H !== Math.round(box.height)) input.cancel();
@@ -35,7 +67,9 @@ game.beforeRound = () => {
   $('match').hidden = false;
   $('home').hidden = true;
   input.cancel();
+  starting = true;
   resize();
+  starting = false;
 };
 function syncMode() {
   if (game.mode === lastMode) return;
@@ -52,6 +86,8 @@ function syncMode() {
     $('result').textContent =
       game.mode === 'title' ? '' : game.err || end + '  ·  ' + game.score.toLocaleString('en') + ' points';
     if (game.mode !== 'title') $('actionButton').focus();
+  } else if (game.mode === 'duel-result') {
+    showResult();
   } else if (game.mode === 'playing') {
     resize();
     canvas.focus({ preventScroll: true });
@@ -59,14 +95,24 @@ function syncMode() {
   dirty = true;
 }
 
-$('menuButton').addEventListener('click', () => {
-  if (!game.paused) return;
+function returnHome() {
   game.saveBest();
   game.paused = false;
+  game.challenge = null;
   game.mode = 'title';
   game.syncButton();
   syncMode();
   $('actionButton').focus();
+}
+$('menuButton').addEventListener('click', () => {
+  if (game.paused) returnHome();
+});
+$('switchDrill').addEventListener('click', () => {
+  if (!game.paused || !game.practiceMode) return;
+  input.cancel();
+  if (game.practice.drill) game.practice.start();
+  else game.practice.startDrill();
+  canvas.focus();
 });
 new ResizeObserver(resize).observe($('field'));
 window.addEventListener('resize', resize);
@@ -75,7 +121,7 @@ window.addEventListener('resize', resize);
 function frame(now) {
   try {
     syncMode();
-    const steps = advance(now, game.speed);
+    const steps = advance(now, game.challenge?.replay ? game.challenge.rate : game.speed);
     syncMode();
     syncControls();
     syncUpgrades();

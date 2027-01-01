@@ -1,5 +1,5 @@
 import { CFG } from './config.js';
-import { clamp, rand } from './utils.js';
+import { clamp } from './utils.js';
 
 // The canvas owns the free space between the scoreboard and input deck.
 // Scale on rotation instead of clipping the old court and scoring a free goal.
@@ -24,6 +24,7 @@ export function resizeCourt(g, width, height, density) {
     if (!paddle) continue;
     scale(paddle);
     paddle.vx = paddle.vy = 0;
+    if (paddle === g.enemy) paddle.readIn = 0;
   }
   g.clampActors();
   g.pointer.active = false;
@@ -81,7 +82,7 @@ export function spawnRect(g, type = 'brick') {
   // Relax spacing before giving up on a crowded phone court. Keep attempts bounded.
   let rect;
   for (let i = 0; i < 90; i++) {
-    rect = { x: rand(area.x, area.x + area.w - w), y: rand(area.y, area.y + area.h - h), w, h };
+    rect = { x: g.rand(area.x, area.x + area.w - w), y: g.rand(area.y, area.y + area.h - h), w, h };
     const gap = i < 45 ? 14 : i < 75 ? 5 : 0;
     if (!others.some((other) => g.overlaps(rect, other, gap))) break;
   }

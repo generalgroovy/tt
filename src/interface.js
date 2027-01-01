@@ -16,6 +16,18 @@ export function installSettings(game, input) {
     info.showModal();
     info.scrollTop = 0;
   });
+  for (const [id, key] of [
+    ['relativeDrag', 'qp-relative'],
+    ['contrast', 'qp-contrast']
+  ]) {
+    const field = $(id);
+    game[id] = field.checked = readSetting(key) === '1';
+    field.addEventListener('change', () => {
+      game[id] = field.checked;
+      writeSetting(key, field.checked ? '1' : '0');
+      game.redraw?.();
+    });
+  }
   const skip = $('skipIntro');
   skip.checked = game.skipIntro;
   skip.addEventListener('change', () => {
@@ -26,6 +38,7 @@ export function installSettings(game, input) {
   game.reducedMotion = motion.checked = readSetting('qp-motion', pref ? 'reduced' : 'full') === 'reduced';
   motion.addEventListener('change', () => {
     game.reducedMotion = motion.checked;
+    game.redraw?.();
     writeSetting('qp-motion', motion.checked ? 'reduced' : 'full');
   });
   const speed = $('speed');
@@ -55,6 +68,14 @@ export function installSettings(game, input) {
 }
 
 export function roundName(g) {
+  if (g.challenge)
+    return (
+      (g.challenge.replay ? 'Replay' : g.bossPhase === 'defense' ? 'Defend' : 'Duel') +
+      ' · ' +
+      g.challenge.seconds +
+      's'
+    );
+  if (g.practice.drill) return 'Returns';
   if (g.practiceMode) return 'Practice';
   if (g.level < 0) return 'Training ' + (g.level + 6) + '/5';
   if (g.isBossLevel()) return 'Boss ' + g.level + ' · ' + (g.bossPhase === 'defense' ? 'Defend' : 'Attack');
@@ -63,19 +84,48 @@ export function roundName(g) {
 
 export function syncScoreboard(g) {
   const practice = g.practiceMode;
+  const replay = g.challenge?.replay;
+  const playback = $('playback');
+  if (playback.hidden === Boolean(replay)) playback.hidden = !replay;
+  if (replay) $('timeline').value = g.challenge.ticks / replay.ticks;
   put('round', roundName(g));
-  put('score', practice ? 'Targets ' + g.practice.targets : String(g.score).padStart(6, '0'));
+  put(
+    'score',
+    g.practice.drill
+      ? g.practice.drill.hits + ' / 10'
+      : practice
+        ? 'Targets ' + g.practice.targets
+        : String(g.score).padStart(6, '0')
+  );
   put('selfHp', practice ? '∞' : String(g.player.hp) + '/' + g.mods.maxHp);
   put('rivalHp', practice ? '∞' : String(Math.max(0, g.enemy.hp)) + '/' + g.enemy.maxHp);
   const self = (100 * g.player.hp) / g.mods.maxHp + '%';
   const rival = (100 * Math.max(0, g.enemy.hp)) / g.enemy.maxHp + '%';
   if ($('selfBar').style.width !== self) $('selfBar').style.width = self;
   if ($('rivalBar').style.width !== rival) $('rivalBar').style.width = rival;
+  const shieldCount = g.mods.phaseShields + g.mods.shield;
+  const report = g.practice.drill
+    ? g.practice.drill.hits + ' returns in ' + g.practice.drill.attempts + ' shots'
+    : practice
+      ? 'Practice. Targets ' + g.practice.targets
+      : (g.challenge ? 'Duel ' + g.bossPhase : roundName(g)) +
+        '. Your health ' +
+        g.player.hp +
+        '. Rival ' +
+        Math.max(0, g.enemy.hp) +
+        '. Shields ' +
+        shieldCount;
+  put('announcer', report);
+  $('switchDrill').hidden = !(g.paused && practice);
+  put('switchDrill', g.practice.drill ? 'Aim practice' : 'Return drill');
   const clear = g.mode === 'cleared';
   if ($('curtain').hidden === (g.paused || clear)) $('curtain').hidden = !g.paused && !clear;
   if ($('menuButton').hidden === g.paused) $('menuButton').hidden = !g.paused;
-  put('menuButton', practice ? 'Return to menu' : 'End rally and return to menu');
-  put('stateLabel', clear ? 'Round clear' : 'Paused');
+  put(
+    'menuButton',
+    g.challenge ? 'Leave duel' : practice ? 'Return to menu' : 'End rally and return to menu'
+  );
+  put('stateLabel', clear ? 'Round clear' + (g.recovered ? ' · +' + g.recovered + ' HP' : '') : 'Paused');
   const note = g.notes.at(-1),
     shield = g.mods.phaseShields + g.mods.shield;
   const load = Math.round((Math.abs(g.spinIntent) / 1.18) * 100);

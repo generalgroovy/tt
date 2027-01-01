@@ -1,7 +1,9 @@
+import { Duel } from './duel.js';
+import { makeRandom } from './random.js';
 import { Practice } from './practice-controls.js';
 import { CFG, Colors, Relics, Scales, BossLines } from './config.js';
 import { readBestScore, readSetting, writeSetting } from './storage.js';
-import { clamp, rand, pick, speedOf, sign } from './utils.js';
+import { clamp, rand, speedOf, sign } from './utils.js';
 import { capMods, draftUpgrades } from './upgrade-model.js';
 import { resizeCourt, spawnRect, fitBlock, targetBlocks } from './court.js';
 import { firstBlockContact, serveBall, segmentAabb } from './skill-depth.js';
@@ -22,6 +24,7 @@ function clearLevel(g, label = 'LEVEL CLEAR') {
 
 export class Game {
   constructor(canvas, button) {
+    this.useSeed();
     this.canvas = canvas;
     this.practice = new Practice(this);
     this.button = button;
@@ -106,7 +109,7 @@ export class Game {
     return level === 0 || (level > 0 && level % 10 === 0) || level === CFG.maxLevel;
   }
   startLevel() {
-    return this.skipIntro ? 0 : CFG.minLevel;
+    return this.challenge || this.skipIntro ? 0 : CFG.minLevel;
   }
   arenaTop() {
     return CFG.pad + lerp(0, Math.min(74, this.H * 0.12), Math.max(0, this.progress() - 0.52) / 0.48);
@@ -181,7 +184,7 @@ export class Game {
       angleLocked: false,
       speed,
       kind,
-      phase: rand(0, 6.28)
+      phase: this.rand(0, 6.28)
     };
   }
   syncButton() {
@@ -197,7 +200,7 @@ export class Game {
     } else this.button.hidden = true;
   }
   saveBest() {
-    if (!this.practiceMode && this.score > this.best) {
+    if (!this.challenge && !this.practiceMode && this.score > this.best) {
       this.best = this.score;
       writeSetting('thats-a-paddlin-best', this.best);
     }
@@ -207,12 +210,12 @@ export class Game {
   }
   enemyKind() {
     if (this.isBossLevel())
-      return pick(['boss-aperture', 'boss-brownian', 'boss-lattice', 'boss-observer', 'boss-planck']);
+      return this.pick(['boss-aperture', 'boss-brownian', 'boss-lattice', 'boss-observer', 'boss-planck']);
     const l = this.level;
-    if (l > 82) return pick(['metric', 'confinement', 'observer', 'sniper', 'phase']);
-    if (l > 52) return pick(['seeker', 'confinement', 'observer', 'phase', 'guardian']);
-    if (l > 22) return pick(['seeker', 'mirror', 'phase', 'guardian']);
-    return pick(['rookie', 'seeker', 'guardian']);
+    if (l > 82) return this.pick(['metric', 'confinement', 'observer', 'sniper', 'phase']);
+    if (l > 52) return this.pick(['seeker', 'confinement', 'observer', 'phase', 'guardian']);
+    if (l > 22) return this.pick(['seeker', 'mirror', 'phase', 'guardian']);
+    return this.pick(['rookie', 'seeker', 'guardian']);
   }
   makeEnemy() {
     const kind = this.enemyKind(),
@@ -220,10 +223,10 @@ export class Game {
       p = this.progress(),
       intro = this.level < 1,
       hp = boss
-        ? Math.floor(5 + Math.max(0, this.level) * 1.05 + (this.level === 100 ? 18 : 0))
-        : Math.floor(2 + Math.max(0, this.level) * 0.45 + p * 9),
+        ? Math.floor(5 + Math.max(0, this.level) * 0.7 + (this.level === 100 ? 10 : 0))
+        : Math.floor(2 + Math.max(0, this.level) * 0.34 + p * 7),
       h = (boss ? 78 : CFG.paddle.enemyH) + Math.max(0, this.level) * (boss ? 0.38 : 0.16),
-      speed = intro ? 360 : boss ? 520 + p * 960 : 470 + p * 1060,
+      speed = intro ? 290 : boss ? 420 + p * 450 : 365 + p * 450,
       e = this.makePaddle(this.W - 54, this.H / 2, boss ? Colors.red : Colors.pink, hp, h, speed, kind);
     if (this.level > CFG.minLevel && Number.isFinite(this.enemyStaminaCarry)) {
       e.stamina = clamp(
@@ -241,7 +244,19 @@ export class Game {
     e.h = this.fittedHeight(e);
     return e;
   }
-  newRun(practice = false) {
+  useSeed(seed) {
+    this.random = seed == null ? () => Math.random() : makeRandom(String(seed));
+  }
+  rand(min, max) {
+    return min + this.random() * (max - min);
+  }
+  pick(items) {
+    return items[Math.floor(this.random() * items.length)];
+  }
+  newRun(practice = false, options = {}) {
+    this.challenge = options.duel ? new Duel(options.duel) : null;
+    this.useSeed(this.challenge?.seed ?? options.seed);
+    if (this.challenge) this.resize(this.challenge.width, this.challenge.height);
     this.beforeRound?.();
     this.onNewRun?.();
     this.practice.reset();
@@ -258,6 +273,7 @@ export class Game {
       paused: false,
       level: practice ? CFG.minLevel : this.startLevel(),
       score: 0,
+      recovered: 0,
       combo: 0,
       comboTimer: 0,
       spinIntent: 0,
@@ -288,9 +304,11 @@ export class Game {
     this.pointer.x = this.player.x;
     this.pointer.y = this.player.y;
     this.enemy = this.makeEnemy();
+    if (this.challenge) this.enemy.hp = this.enemy.maxHp = 7;
     this.fillBlocks();
     this.clampActors();
     this.prepareFreeServe();
+    if (this.challenge?.replay) this.launchFreeServe();
     this.syncButton();
   }
   resize(width, height, dpr = 1) {
@@ -298,7 +316,7 @@ export class Game {
   }
   createDraft() {
     if (this.mode === 'upgrade') return;
-    this.draft = draftUpgrades(Relics, this);
+    this.draft = draftUpgrades(Relics, this, this.random);
     this.mode = 'upgrade';
     this.notify('CHOOSE ONE', Colors.gold, 1.15);
     this.syncButton();
@@ -346,7 +364,7 @@ export class Game {
     if (this.practiceMode) return this.prepareFreeServe();
     if (this.mode !== 'playing' || !this.enemy || this.levelClearLock) return;
     let n = Math.max(1, Math.floor(damage));
-    this.cue?.('point');
+    this.cue?.('point', 1);
     this.enemy.hp -= n;
     this.enemy.stun = Math.max(this.enemy.stun || 0, 0.14);
     this.addScore(70 * n, x, y, '-' + n + ' HP');
@@ -355,8 +373,10 @@ export class Game {
 
     if (this.isBossLevel() && this.bossPhase !== 'defense') {
       this.bossPhase = 'defense';
+      this.cue?.('warning', 1);
       this.enemy.hp = Math.max(2, Math.ceil(this.enemy.maxHp * CFG.boss.defenseHpRatio));
-      this.enemy.maxHp = Math.max(this.enemy.maxHp, this.enemy.hp);
+      // Show the remaining phase on its own health scale.
+      this.enemy.maxHp = this.enemy.hp;
       this.balls = [];
       this.freeServe = true;
       this.freeServeBall = null;
@@ -372,23 +392,32 @@ export class Game {
       return;
     }
 
+    if (!this.challenge) {
+      // Small, predictable recovery between fights. Never heal a failed attempt.
+      const healed = Math.min(this.mods.maxHp - this.player.hp, this.isBossLevel() ? 2 : 1);
+      this.player.hp += healed;
+      this.recovered = healed;
+    }
     clearLevel(this, this.isBossLevel() ? 'BOSS CLEAR' : 'LEVEL CLEAR');
   }
   hurtPlayer(n) {
+    if (this.practice.drill) return this.practice.grade(false);
     if (this.practiceMode) return this.prepareFreeServe();
     if (this.player.inv > 0) return;
     if ((this.mods.phaseShields || 0) > 0) {
       this.mods.phaseShields--;
+      this.cue?.('shield', -1);
       this.notify('PHASE SLIP', Colors.cyan, 0.75);
       return;
     }
     if (this.mods.shield > 0) {
       this.mods.shield--;
+      this.cue?.('shield', -1);
       this.notify('SHIELD ABSORBED', Colors.cyan, 0.75);
       this.burst(this.player.x, this.player.y, Colors.cyan, 24);
       return;
     }
-    this.cue?.('damage');
+    this.cue?.('damage', -1);
     this.player.hp -= n;
     this.player.inv = 1;
     this.combo = 0;
@@ -397,6 +426,7 @@ export class Game {
     this.burst(this.player.x, this.player.y, Colors.pink, 28);
     if (this.player.hp <= 0) {
       this.mode = 'gameover';
+      if (this.challenge) return;
       this.saveBest();
       this.onFinish?.();
       this.syncButton();
@@ -408,7 +438,7 @@ export class Game {
       d++;
       this.notify('SPIN GOAL +1', Colors.gold, 0.8);
     }
-    if (Math.random() < this.mods.crit) {
+    if (this.random() < this.mods.crit) {
       d *= 2;
       this.notify('CRITICAL GOAL', Colors.gold, 1);
     }
@@ -434,6 +464,8 @@ export class Game {
   }
   launchFreeServe() {
     if (this.mode !== 'playing' || this.paused || !this.freeServe || this.bossEnemyServeBall) return false;
+    if (this.practice.drill) return this.practice.feed();
+    this.challenge?.serve(this);
     this.freeServe = false;
     for (let i = 0; i <= this.mods.extraBalls; i++) {
       const b = serveBall(this, i);
@@ -441,23 +473,23 @@ export class Game {
     }
     this.freeServeBall = null;
     this.practice.onServe();
-    this.cue?.('serve');
+    this.cue?.('serve', -1);
     this.spinIntent *= CFG.spin.releaseDecay;
     return true;
   }
   serve(n = 1, dir = 0, from = false) {
     for (let i = 0; i < n; i++) {
-      let d = dir || pick([-1, 1]),
-        v = (CFG.ball.startSpeed + this.level * 8) * this.mods.ballSpeed,
-        a = rand(-0.42, 0.42),
-        x = from ? this.player.x + 35 + i * 10 : this.W / 2 + rand(-18, 18),
-        y = from ? this.player.y + rand(-18, 18) : this.H / 2 + rand(-70, 70);
+      let d = dir || this.pick([-1, 1]),
+        v = (CFG.ball.startSpeed + this.level * 8) * (from ? this.mods.ballSpeed : 1),
+        a = this.rand(-0.42, 0.42),
+        x = from ? this.player.x + 35 + i * 10 : this.W / 2 + this.rand(-18, 18),
+        y = from ? this.player.y + this.rand(-18, 18) : this.H / 2 + this.rand(-70, 70);
       this.makeBall(
         x,
         y,
         Math.cos(a) * v * d,
         Math.sin(a) * v,
-        clamp(rand(-0.55, 0.55) + this.spinIntent * 0.45, -1.1, 1.1),
+        clamp(this.rand(-0.55, 0.55) + this.spinIntent * 0.45, -1.1, 1.1),
         'none'
       );
     }
@@ -465,7 +497,7 @@ export class Game {
   makeBall(x, y, vx, vy, spin = 0, lastHit = 'none', entangled = null) {
     if (this.balls.length >= this.maxBalls()) return null;
     let b = {
-      id: Math.random().toString(36).slice(2),
+      id: this.random().toString(36).slice(2),
       x,
       y: clamp(y, CFG.pad + CFG.ball.r, this.H - CFG.pad - CFG.ball.r),
       prevX: x,
@@ -569,7 +601,7 @@ export class Game {
   }
   randomBlockType() {
     let a = this.blockWeights(),
-      r = Math.random() * a.reduce((s, x) => s + x[1], 0);
+      r = this.random() * a.reduce((s, x) => s + x[1], 0);
     for (let x of a) {
       r -= x[1];
       if (r <= 0) return x[0];
@@ -592,7 +624,7 @@ export class Game {
       type,
       hp,
       maxHp: hp,
-      phase: rand(0, 6.28),
+      phase: this.rand(0, 6.28),
       cool: 0,
       regen: 0,
       link: null
@@ -667,7 +699,7 @@ export class Game {
           this.floatText(b.x + b.w / 2, b.y, 'REGEN', Colors.orange);
         }
       }
-      if ((b.type === 'portal' || b.type === 'wormhole') && Math.random() < dt * 0.12 * this.levelT())
+      if ((b.type === 'portal' || b.type === 'wormhole') && this.random() < dt * 0.12 * this.levelT())
         this.teleportBlock(b);
     }
   }
@@ -688,6 +720,11 @@ export class Game {
       if (!this.clearDelay) {
         this.levelClearLock = false;
         this.createDraft();
+        // Keep the award, history and checkpoint, skip a meaningless choice.
+        if (this.draft.length === 1 && this.draft[0].id === 'bonus') {
+          this.chooseRelic(0);
+          this.notify('Research grant +500', Colors.gold, 1.4);
+        }
       }
       return;
     }
@@ -713,6 +750,14 @@ export class Game {
         b.trail = [];
       }
     }
+    // Aim for as long as needed. The seeded court and opponent wait for the serve.
+    if (this.challenge && !this.challenge.started) {
+      this.updatePlayer(dt);
+      this.freeServeBall.x = this.player.x + CFG.ball.serveHoldX;
+      this.freeServeBall.y = this.player.y;
+      this.freeServeBall.spin = this.spinIntent;
+      return;
+    }
     this.clock += dt;
     if (this.bossEnemyServeBall && this.enemy) {
       const held = this.bossEnemyServeBall;
@@ -722,7 +767,7 @@ export class Game {
       held.timer -= dt;
       this.freeServe = true;
       if (held.timer <= 0) {
-        const v = (CFG.ball.startSpeed + Math.max(0, this.level) * 8) * this.mods.ballSpeed * 1.03;
+        const v = (CFG.ball.startSpeed + Math.max(0, this.level) * 8) * 1.03;
         const aim = clamp((this.player.y - this.enemy.y) / Math.max(160, this.H), -0.46, 0.46);
         this.bossEnemyServeBall = null;
         this.freeServe = false;
@@ -746,12 +791,14 @@ export class Game {
     this.enemy.stun = Math.max(0, this.enemy.stun - dt);
     this.updatePreviews(dt);
     this.updateBlocks(dt);
-    this.updatePlayer(dt);
+    if (this.challenge) this.challenge.playerStep(this, dt);
+    else this.updatePlayer(dt);
     this.updateEnemy(dt);
     this.updateBalls(dt);
     this.updateQuantum(dt);
     this.updateEffects(dt);
     if (this.practiceMode) this.practice.update();
+    this.challenge?.afterStep(this);
     if (this.mode === 'playing' && !this.balls.length && !this.freeServe) this.serve(1);
     if (this.freeServeBall && this.freeServe) {
       Object.assign(this.freeServeBall, {
@@ -855,24 +902,38 @@ export class Game {
       this.stamina(e, false, dt, CFG.paddle.enemyDrain);
       return;
     }
-    const target = this.balls.filter((b) => b.vx > 0).sort((a, b) => b.x - a.x)[0] || this.balls[0];
-    let tx = z.x2 - e.w / 2,
-      ty = this.H / 2;
-    if (target) {
-      const travel = target.vx > 0 ? Math.max(0, (e.x - target.x) / Math.max(target.vx, 1)) : 0.16,
-        pred = this.predictY(target, travel * (0.2 + p * 0.76)),
-        mistake = rand(-1, 1) * (this.level < 1 ? 64 : 42 * (1 - p) ** 1.45),
-        lead = clamp((target.x - this.W * 0.5) / (this.W * 0.5), 0, 1);
-      ty =
-        pred +
-        mistake +
-        Math.sin(this.clock * (2 + p * 2.2) + e.phase) * (this.level < 1 ? 28 : 30 * (1 - p));
-      tx = z.x2 - e.w / 2 - lead * (z.x2 - z.x1) * (e.kind === 'guardian' ? 0.36 : 0.6);
-      if (e.kind === 'mirror') ty = this.H - pred + mistake * 0.35;
-      if (e.kind === 'sniper') tx = z.x1 + e.w / 2 + (z.x2 - z.x1) * 0.2;
+    // The rival commits to a read for a short interval. A late deflection
+    // or a second ball can beat its prediction, including at the final boss.
+    e.readIn = (e.readIn || 0) - dt;
+    if (e.readIn <= 0 || !this.balls.length) {
+      let target;
+      for (const ball of this.balls) {
+        if (ball.vx > 0 && (!target || ball.x > target.x)) target = ball;
+      }
+      target ||= this.balls[0];
+      let tx = z.x2 - e.w / 2,
+        ty = this.H / 2;
+      if (target) {
+        const travel = target.vx > 0 ? Math.max(0, (e.x - target.x) / Math.max(target.vx, 1)) : 0.16,
+          pred = this.predictY(target, travel * (0.2 + p * 0.76)),
+          mistake = this.rand(-1, 1) * (this.level < 1 ? 64 : 42 * (1 - p) ** 1.45),
+          lead = clamp((target.x - this.W * 0.5) / (this.W * 0.5), 0, 1);
+        ty =
+          pred +
+          mistake +
+          Math.sin(this.clock * (2 + p * 2.2) + e.phase) * (this.level < 1 ? 28 : 30 * (1 - p));
+        tx = z.x2 - e.w / 2 - lead * (z.x2 - z.x1) * (e.kind === 'guardian' ? 0.36 : 0.6);
+        if (e.kind === 'mirror') ty = this.H - pred + mistake * 0.35;
+        if (e.kind === 'sniper') tx = z.x1 + e.w / 2 + (z.x2 - z.x1) * 0.2;
+      }
+      e.aimX = tx;
+      e.aimY = ty;
+      e.readIn = target ? 0.14 - p * 0.08 : 0;
     }
+    const tx = e.aimX,
+      ty = e.aimY;
     const scale = this.stamina(e, Math.hypot(tx - e.x, ty - e.y) > 1.5, dt, CFG.paddle.enemyDrain),
-      step = e.speed * (this.level < 1 ? 0.72 : 0.66 + p * 0.92) * scale * dt;
+      step = e.speed * scale * dt;
     e.x += clamp(tx - e.x, -step, step);
     e.y += clamp(ty - e.y, -step, step);
     e.x = clamp(e.x, z.x1 + e.w / 2, z.x2 - e.w / 2);
@@ -912,6 +973,10 @@ export class Game {
         if (b.y > this.arenaBottom() - b.r) this.wallBounce(b, false);
         if (this.practiceMode) this.practice.checkTarget(b);
         const playerHit = this.paddleHit(b, this.player, true);
+        if (playerHit && this.practice.drill) {
+          this.practice.grade(true);
+          break;
+        }
         const enemyHit = !playerHit && this.paddleHit(b, this.enemy, false);
         // Start a fresh sweep after a rebound; never hit objects behind the paddle.
         if (playerHit || enemyHit) {
@@ -954,8 +1019,8 @@ export class Game {
       b.vy += Math.cos(this.clock * 8 + b.x * 0.02) * 28 * dt;
     }
     if (this.scale().id === 'planck') {
-      b.vx += rand(-1, 1) * 34 * p * dt;
-      b.vy += rand(-1, 1) * 34 * p * dt;
+      b.vx += this.rand(-1, 1) * 34 * p * dt;
+      b.vy += this.rand(-1, 1) * 34 * p * dt;
     }
   }
   trailRatio(b) {
@@ -971,6 +1036,10 @@ export class Game {
     );
   }
   pushTrail(b, dt) {
+    if (this.reducedMotion) {
+      b.trail.length = 0;
+      return;
+    }
     let r = this.trailRatio(b),
       life = (0.22 + Math.min(2, r) * (CFG.ball.trailLifeMax - 0.22)) * this.mods.trailPower,
       rad = b.r * (0.75 + Math.min(2.2, r) * CFG.ball.trailWidthBoost);
@@ -1019,8 +1088,8 @@ export class Game {
   }
   stabilize(b, force = false) {
     if (!Number.isFinite(b.vx) || !Number.isFinite(b.vy)) {
-      b.vx = sign(Math.random() - 0.5) * CFG.ball.minSpeed;
-      b.vy = rand(-120, 120);
+      b.vx = sign(this.random() - 0.5) * CFG.ball.minSpeed;
+      b.vy = this.rand(-120, 120);
       b.spin = 0;
       return;
     }
@@ -1040,9 +1109,16 @@ export class Game {
     b.spin = this.softSigned(b.spin, CFG.ball.spinSoftCap, CFG.ball.spinCompression);
     this.preventBacktrack(b);
     const speed = speedOf(b);
-    if (speed > 4200) {
-      b.vx *= 4200 / speed;
-      b.vy *= 4200 / speed;
+    // Bound a return by the time from midfield to the starting paddle.
+    // Forward shots can still accelerate. A nearby rebound has less runway.
+    const distance = this.W / 2 - Math.min(70, this.W / 4);
+    const cap =
+      b.vx < 0
+        ? Math.min(3000, distance / (0.32 - 0.1 * this.levelT()))
+        : Math.min(4200, Math.max(610, this.W * 2.45));
+    if (speed > cap) {
+      b.vx *= cap / speed;
+      b.vy *= cap / speed;
     }
   }
   preventBacktrack(b) {
@@ -1059,9 +1135,9 @@ export class Game {
   escapeBall(b) {
     let v = Math.max(speedOf(b), CFG.ball.minSpeed),
       dir = b.travelDir || (b.lastHit === 'player' ? 1 : b.lastHit === 'enemy' ? -1 : sign(b.vx)),
-      a = rand(0.22, 0.46);
+      a = this.rand(0.22, 0.46);
     b.vx = dir * Math.cos(a) * v;
-    b.vy = sign(b.vy || rand(-1, 1)) * Math.sin(a) * v;
+    b.vy = sign(b.vy || this.rand(-1, 1)) * Math.sin(a) * v;
     b.spin *= 0.72;
     b.wallBounces = 0;
     b.stall = 0;
@@ -1167,6 +1243,7 @@ export class Game {
       inc = Math.max(CFG.ball.minSpeed, speedOf(b)),
       late = 1 + (1 - hit.t) * 0.1 + hit.penetration * 0.006 + (this.mods.repulsor || 0);
     if (side) {
+      if (this.challenge) this.challenge.returns++;
       const n = { x: Math.cos(p.angle), y: Math.sin(p.angle) },
         tan = { x: -Math.sin(p.angle), y: Math.cos(p.angle) },
         bn = -(b.vx * n.x + b.vy * n.y),
@@ -1188,7 +1265,7 @@ export class Game {
         );
       b.spin = clamp(b.spin * 0.24 + spin * this.mods.spinPower, -CFG.ball.maxSpin, CFG.ball.maxSpin);
       b.vx = Math.cos(launch) * out + tan.x * pt * 0.09;
-      b.vy = Math.sin(launch) * out + tan.y * pt * 0.09 + rand(-4, 4);
+      b.vy = Math.sin(launch) * out + tan.y * pt * 0.09 + this.rand(-4, 4);
       b.contact = Math.max(0, bn + pn);
       b.paddleV = Math.hypot(p.vx, p.vy);
       b.x = hit.x + Math.cos(p.angle) * (b.r + p.w / 2 + 1);
@@ -1200,7 +1277,7 @@ export class Game {
       }
       if (Math.abs(this.spinIntent) > 0.35)
         this.notify('SPIN RELEASE', this.spinIntent > 0 ? Colors.gold : Colors.purple, 0.65);
-      if ((this.mods.pathFork || 0) > 0 && Math.abs(b.spin) > 0.9 && Math.random() < this.mods.pathFork)
+      if ((this.mods.pathFork || 0) > 0 && Math.abs(b.spin) > 0.9 && this.random() < this.mods.pathFork)
         this.forkPath(b);
       this.spinIntent = 0;
     } else {
@@ -1210,7 +1287,7 @@ export class Game {
         tg = clamp(p.vy / 620 + rel * 0.46, -1.7, 1.7);
       b.spin = clamp(b.spin * 0.25 + tg * 0.72, -CFG.ball.maxSpin, CFG.ball.maxSpin);
       b.vx = -Math.cos(a) * out;
-      b.vy = Math.sin(a) * out + p.vy * 0.15 + rand(-6, 6);
+      b.vy = Math.sin(a) * out + p.vy * 0.15 + this.rand(-6, 6);
       b.contact = inc;
       b.paddleV = Math.abs(p.vy);
       b.x = p.x - p.w / 2 - b.r - 1;
@@ -1218,7 +1295,7 @@ export class Game {
     b.vx = Math.abs(b.vx) * outgoing;
     b.travelDir = outgoing;
     b.lastHit = side ? 'player' : 'enemy';
-    this.cue?.('hit');
+    this.cue?.('hit', (2 * p.x) / this.W - 1);
     b.lastPaddle = p.kind;
     b.paddleCooldown = 0.055;
     b.wallBounces = 0;
@@ -1233,7 +1310,7 @@ export class Game {
   }
   forkPath(b) {
     const v = speedOf(b) * 0.82,
-      a = Math.atan2(b.vy, Math.abs(b.vx)) + rand(-0.34, 0.34),
+      a = Math.atan2(b.vy, Math.abs(b.vx)) + this.rand(-0.34, 0.34),
       ghost = this.makeBall(
         b.x,
         b.y,
@@ -1261,7 +1338,7 @@ export class Game {
     ball.y = hit.y + hit.ny * 0.8;
     ball.spin *= 0.95;
     ball.travelDir = Math.sign(ball.vx) || 1;
-    this.cue?.('block');
+    this.cue?.('block', (2 * ball.x) / this.W - 1);
     this.handleBlock(block, ball, this.blocks.indexOf(block), block.x + block.w / 2, block.y + block.h / 2);
     ball.travelDir = Math.sign(ball.vx) || 1;
     return true;
@@ -1281,7 +1358,7 @@ export class Game {
     this.addScore((o.type === 'bosscore' ? 60 : 22) * damage, x, y);
     this.burst(x, y, this.blockColor(o.type), spinBreak ? 22 : 12);
     if (o.type === 'portal' || o.type === 'wormhole') this.teleportBall(b, o);
-    if (o.type === 'pinhole' && Math.random() < this.mods.pinholeChance) this.pinholeSplit(b, x, y);
+    if (o.type === 'pinhole' && this.random() < this.mods.pinholeChance) this.pinholeSplit(b, x, y);
     if (o.type === 'splitter') this.pinholeSplit(b, x, y, true);
     if (o.type === 'entangler') this.entangleBall(b, x, y);
     if (o.type === 'mirror') {
@@ -1292,6 +1369,7 @@ export class Game {
     if (o.type === 'observer') this.collapseWave(b, x, y);
     if (o.type === 'bonus') this.bonusEffect(b, x, y);
     if (o.hp <= 0) {
+      if (this.challenge) this.challenge.breaks++;
       b.vx *= 1 + this.mods.blockKick;
       b.vy *= 1 + this.mods.blockKick;
       this.blocks.splice(i, 1);
@@ -1305,14 +1383,14 @@ export class Game {
   }
   teleportBall(b, o) {
     let holes = this.blocks.filter((x) => (x.type === 'portal' || x.type === 'wormhole') && x !== o),
-      target = o.link && o.link !== o ? o.link : pick(holes);
+      target = o.link && o.link !== o ? o.link : this.pick(holes);
     if (!target) return;
     o.cool = target.cool = 0.7;
-    b.x = target.x + target.w / 2 + rand(-8, 8);
-    b.y = target.y + target.h / 2 + rand(-8, 8);
+    b.x = target.x + target.w / 2 + this.rand(-8, 8);
+    b.y = target.y + target.h / 2 + this.rand(-8, 8);
     let boost = this.mods.portalMastery ? 1.16 : 1.04;
     b.vx *= boost;
-    b.vy = b.vy * boost + rand(-70, 70) * (this.mods.portalMastery ? 0 : this.mods.phaseSafe ? 0.35 : 1);
+    b.vy = b.vy * boost + this.rand(-70, 70) * (this.mods.portalMastery ? 0 : this.mods.phaseSafe ? 0.35 : 1);
     this.notify(o.type === 'wormhole' ? 'WORMHOLE' : 'PORTAL', Colors.purple, 0.8);
     this.burst(b.x, b.y, Colors.purple, 24);
   }
@@ -1320,15 +1398,15 @@ export class Game {
     if (!forced && this.balls.length >= this.maxBalls()) return;
     let v = Math.max(CFG.ball.minSpeed, speedOf(src) * 0.92),
       dir = sign(src.vx || 1),
-      group = Math.random().toString(36).slice(2),
-      a = 0.34 + Math.random() * 0.18;
+      group = this.random().toString(36).slice(2),
+      a = 0.34 + this.random() * 0.18;
     this.makeBall(x, y, dir * Math.cos(a) * v, Math.sin(a) * v, src.spin * 0.72, src.lastHit, group);
     this.makeBall(x, y, dir * Math.cos(-a) * v, Math.sin(-a) * v, -src.spin * 0.72, src.lastHit, group);
     this.notify('DOUBLE-SLIT SPLIT', Colors.cyan, 1);
   }
   entangleBall(src, x, y) {
     if (this.balls.length < 2) this.pinholeSplit(src, x, y, true);
-    let g = src.entangled || Math.random().toString(36).slice(2);
+    let g = src.entangled || this.random().toString(36).slice(2);
     src.entangled = g;
     for (let b of this.balls) if (Math.hypot(b.x - src.x, b.y - src.y) < 180) b.entangled = g;
     this.notify('ENTANGLED', Colors.green, 0.9);
@@ -1339,9 +1417,9 @@ export class Game {
     if (group)
       for (let o of this.balls)
         if (o !== b && o.entangled === group) {
-          o.vx = b.vx * rand(0.84, 1.16);
+          o.vx = b.vx * this.rand(0.84, 1.16);
           o.travelDir = Math.sign(o.vx);
-          o.vy = -b.vy * rand(0.84, 1.16);
+          o.vy = -b.vy * this.rand(0.84, 1.16);
           o.spin = -b.spin;
           n++;
         }
@@ -1368,12 +1446,12 @@ export class Game {
           b.vx *= target / v;
           b.vy *= target / v;
         }
-        if (Math.random() < (dt * 0.025) / this.mods.entanglePower) b.entangled = null;
+        if (this.random() < (dt * 0.025) / this.mods.entanglePower) b.entangled = null;
       }
     }
   }
   bonusEffect(b, x, y) {
-    let e = pick(['heal', 'score', 'shield', 'stun', 'speed', 'curve', 'pinhole']);
+    let e = this.pick(['heal', 'score', 'shield', 'stun', 'speed', 'curve', 'pinhole']);
     if (e === 'heal') {
       this.player.hp = Math.min(this.mods.maxHp, this.player.hp + 1);
       this.notify('HEAL', Colors.green, 0.8);
@@ -1393,7 +1471,7 @@ export class Game {
       this.notify('BOOST', Colors.gold, 0.8);
     }
     if (e === 'curve') {
-      b.spin = clamp(b.spin + rand(-1.3, 1.3), -CFG.ball.maxSpin, CFG.ball.maxSpin);
+      b.spin = clamp(b.spin + this.rand(-1.3, 1.3), -CFG.ball.maxSpin, CFG.ball.maxSpin);
       this.notify('CURVE SHIFT', Colors.orange, 0.8);
     }
     if (e === 'pinhole') this.pinholeSplit(b, x, y, true);
@@ -1441,7 +1519,7 @@ export class Game {
     );
   }
   floatText(x, y, text, color) {
-    this.floaters.push({ x, y, text, color, life: 0.82, vy: -38 });
+    if (!this.reducedMotion) this.floaters.push({ x, y, text, color, life: 0.82, vy: -38 });
   }
   burst(x, y, color, n) {
     if (this.reducedMotion) return;

@@ -40,6 +40,11 @@ export class Renderer {
     }
   }
   background() {
+    if (this.game.contrast) {
+      this.ctx.fillStyle = '#010313';
+      this.ctx.fillRect(0, 0, this.game.W, this.game.H);
+      return;
+    }
     const g = this.game,
       ctx = this.ctx,
       s = g.scale(),
@@ -106,7 +111,7 @@ export class Renderer {
       const r = clamp(1 - p.time / p.total, 0, 1),
         col = this.game.blockColor(p.type);
       ctx.save();
-      ctx.globalAlpha = 0.22 + r * 0.35;
+      ctx.globalAlpha = 0.45 + r * 0.45;
       ctx.strokeStyle = col;
       ctx.fillStyle = col;
       ctx.setLineDash([7, 7]);
@@ -115,6 +120,11 @@ export class Renderer {
       ctx.globalAlpha = 0.1 + r * 0.18;
       ctx.fill();
       ctx.setLineDash([]);
+      if (p.type === 'brick') {
+        ctx.restore();
+        continue;
+      }
+      ctx.globalAlpha = this.game.contrast ? 1 : 0.76;
       ctx.fillStyle = Colors.text;
       ctx.font = '800 10px sans-serif';
       ctx.textAlign = 'center';
@@ -128,22 +138,22 @@ export class Renderer {
       const col = this.game.blockColor(b.type);
       ctx.save();
       ctx.shadowColor = col;
-      ctx.shadowBlur = b.type === 'portal' || b.type === 'wormhole' ? 18 : 7;
+      ctx.shadowBlur = this.game.contrast ? 0 : b.type === 'portal' || b.type === 'wormhole' ? 18 : 7;
       ctx.fillStyle = col;
-      ctx.globalAlpha = b.type === 'stone' ? 0.75 : 0.9;
+      ctx.globalAlpha = this.game.contrast ? 1 : 0.92;
       roundPath(ctx, b.x, b.y, b.w, b.h, 7);
       ctx.fill();
       ctx.globalAlpha = 1;
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(255,255,255,.24)';
+      ctx.strokeStyle = this.game.contrast ? '#fff' : 'rgba(255,255,255,.32)';
       ctx.stroke();
       if (b.maxHp > 1) {
         ctx.fillStyle = 'rgba(0,0,0,.38)';
-        ctx.fillRect(b.x + 4, b.y + b.h - 6, b.w - 8, 3);
+        ctx.fillRect(b.x + 4, b.y + b.h - 4, b.w - 8, 2);
         ctx.fillStyle = Colors.text;
-        ctx.fillRect(b.x + 4, b.y + b.h - 6, ((b.w - 8) * b.hp) / b.maxHp, 3);
+        ctx.fillRect(b.x + 4, b.y + b.h - 4, ((b.w - 8) * b.hp) / b.maxHp, 2);
       }
-      ctx.fillStyle = 'rgba(0,0,0,.50)';
+      ctx.fillStyle = '#04071c';
       ctx.textAlign = 'center';
       ctx.font = '900 13px sans-serif';
       ctx.fillText(
@@ -154,7 +164,13 @@ export class Renderer {
           mirror: '<>',
           gravity: '@',
           observer: 'O',
-          bomb: 'o',
+          bomb: '✳',
+          moving: '↔',
+          tunneler: 'T',
+          colorlock: 'C',
+          noise: '~',
+          stone: '◆',
+          strong: 'S',
           splitter: '<',
           regen: 'R',
           shielded: 'D',
@@ -164,7 +180,7 @@ export class Renderer {
           spike: '^'
         }[b.type] || '',
         b.x + b.w / 2,
-        b.y + b.h / 2 + 4
+        b.y + b.h / 2 + (b.maxHp > 1 ? 2 : 4)
       );
       ctx.restore();
     }
@@ -252,7 +268,7 @@ export class Renderer {
     const ctx = this.ctx,
       g = this.game;
     for (const b of g.balls) {
-      for (let i = 0; i < b.trail.length; i++) {
+      for (let i = 0; !g.reducedMotion && !g.contrast && i < b.trail.length; i++) {
         const q = b.trail[i],
           seq = (i + 1) / Math.max(1, b.trail.length),
           life = clamp(q.life / (q.max || 0.22), 0, 1),
@@ -281,12 +297,12 @@ export class Renderer {
       ctx.save();
       ctx.shadowColor =
         g.trailRatio(b) >= 1 ? Colors.gold : Math.abs(b.spin) > 0.7 ? Colors.gold : Colors.cyan;
-      ctx.shadowBlur = g.trailRatio(b) >= 1 ? 32 : 22;
+      ctx.shadowBlur = g.contrast ? 0 : g.trailRatio(b) >= 1 ? 32 : 22;
       const gr = ctx.createRadialGradient(b.x - 3, b.y - 3, 1, b.x, b.y, b.r + 5);
       gr.addColorStop(0, '#fff');
       gr.addColorStop(0.5, Colors.cyan);
       gr.addColorStop(1, 'rgba(255,255,255,.16)');
-      ctx.fillStyle = gr;
+      ctx.fillStyle = g.contrast ? '#fff' : gr;
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
       ctx.fill();
@@ -301,6 +317,17 @@ export class Renderer {
     }
   }
   balls() {
+    const g = this.game;
+    if (g.practice.drill && g.freeServe) {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.fillStyle = Colors.gold;
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillText('←  Return drill', g.W / 2, g.H / 2);
+      ctx.restore();
+      return;
+    }
     const points = serveGuide(this.game),
       ctx = this.ctx;
     if (points.length > 1) {
@@ -375,6 +402,7 @@ export class Renderer {
     }
   }
   effects() {
+    if (this.game.reducedMotion || this.game.contrast) return;
     const ctx = this.ctx;
     for (const p of this.game.particles) {
       ctx.save();

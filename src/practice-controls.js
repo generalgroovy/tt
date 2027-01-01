@@ -7,7 +7,7 @@ const LESSONS = [
   '2 / 4 · Tilt the paddle with ↶ / ↷ or A / D.',
   '3 / 4 · Choose Backspin or Topspin, or hold A or D.',
   '4 / 4 · Serve the charged ball. Tap Serve or press Space.',
-  'Ready. Aim through the gold ring or select Start game.'
+  'Ready. Aim through the gold ring. Pause for return drills.'
 ];
 
 // Practice shares the regular simulation. The game calls these hooks explicitly
@@ -22,6 +22,7 @@ export class Practice {
     this.step = -1;
     this.spin = 0;
     this.targets = 0;
+    this.drill = null;
   }
   get active() {
     return this.step >= 0;
@@ -31,6 +32,36 @@ export class Practice {
     this.step = 0;
     this.x = this.#game.player.x;
     this.y = this.#game.player.y;
+  }
+  startDrill() {
+    this.start();
+    this.step = 4;
+    this.drill = { attempts: 0, hits: 0, last: '' };
+  }
+  feed() {
+    const g = this.#game;
+    const d = this.drill;
+    if (d.attempts === 10) Object.assign(d, { hits: 0, attempts: 0, last: '' });
+    // The same ten feeds, progressing from straight shots to angled returns.
+    const lane = [0.5, 0.28, 0.72, 0.35, 0.18, 0.8, 0.42, 0.66, 0.21, 0.76][d.attempts];
+    const x = g.W - 98;
+    const y = g.H * (d.attempts < 3 ? lane : 1 - lane);
+    const speed = 610 + 46 * d.attempts;
+    const angle = Math.atan2(g.H * lane - y, x - Math.min(70, g.W / 4));
+    g.freeServe = false;
+    g.freeServeBall = null;
+    g.makeBall(x, y, -speed * Math.cos(angle), speed * Math.sin(angle), 0, 'enemy');
+    g.cue?.('serve', 1);
+    return true;
+  }
+  grade(hit) {
+    const g = this.#game;
+    const d = this.drill;
+    d.attempts++;
+    d.hits += Number(hit);
+    d.last = hit ? 'Returned' : 'Missed';
+    if (!hit) g.cue?.('damage', -1);
+    g.prepareFreeServe();
   }
   spinTo(value) {
     if (this.#game.paused) return;
@@ -62,7 +93,7 @@ export class Practice {
     if (this.step === 3 && Math.abs(this.#game.spinIntent) >= SERVE_CHARGE) this.step = 4;
   }
   target() {
-    if (this.step !== 4) return null;
+    if (this.step !== 4 || this.drill) return null;
     const { W, H } = this.#game;
     return { x: W * 0.62, y: H * [0.5, 0.28, 0.72, 0.4, 0.6][this.targets % 5], r: clamp(H * 0.07, 16, 36) };
   }
@@ -84,7 +115,17 @@ export function installPractice(game) {
 
 export function controlMessage(game, practice = game.practice) {
   if (game.paused) return 'Paused · Resume when you are ready.';
+  if (game.challenge?.replay) return 'Replay · Watch your last attempt.';
   if (game.bossEnemyServeBall) return 'Opponent serving · Get ready to return the ball.';
+  if (practice.drill) {
+    const { attempts, hits, last } = practice.drill;
+    if (!game.freeServe) return 'Shot ' + (attempts + 1) + ' / 10 · Return the incoming ball.';
+    if (attempts === 10) return hits + ' of 10 returned · Retry or pause to change drills.';
+    return attempts
+      ? last + ' · Next shot ' + (attempts + 1) + ' / 10. Tap Next or press Space.'
+      : 'Defend ten shots from the right. Tap Start or press Space.';
+  }
+  if (game.relativeDrag && practice.step === 0) return '1 / 4 · Drag anywhere to move the left paddle.';
   if (practice.active) return LESSONS[practice.step];
   return game.freeServe
     ? 'Your serve · Angle sets direction. Spin curves the ball.'
@@ -93,19 +134,25 @@ export function controlMessage(game, practice = game.practice) {
 
 export function installPracticeControls(game, canvas, input) {
   const practice = game.practice;
-  const $ = (id) => document.getElementById(id);
+  const doc = canvas.ownerDocument;
+  const $ = (id) => doc.getElementById(id);
   const panel = $('paddleControls'),
     status = $('practiceStatus');
-  const spinButtons = [...document.querySelectorAll('[data-spin]')];
+  const paddleButtons = [...panel.querySelectorAll('.control-row button')];
+  const spinButtons = [...doc.querySelectorAll('[data-spin]')];
+  const locked = () => game.paused || Boolean(game.challenge?.replay);
   let lastUi = '';
   const sync = () => {
     const key = [
       game.mode,
       game.paused,
+      Boolean(game.challenge?.replay),
+      game.relativeDrag,
       game.freeServe,
       Boolean(game.bossEnemyServeBall),
       game.player?.angleLocked,
       practice.step,
+      practice.drill?.attempts,
       practice.spin
     ].join('|');
     if (key === lastUi) return;
@@ -115,48 +162,57 @@ export function installPracticeControls(game, canvas, input) {
     if (status.textContent !== instruction) status.textContent = instruction;
     panel.dataset.lesson = practice.active && !game.paused ? String(practice.step + 1) : '';
     $('angleAuto').setAttribute('aria-pressed', String(!game.player?.angleLocked));
-    $('serveButton').disabled = !game.freeServe || game.paused || Boolean(game.bossEnemyServeBall);
+    $('serveButton').textContent = practice.drill
+      ? practice.drill.attempts === 10
+        ? 'Retry'
+        : practice.drill.attempts
+          ? 'Next'
+          : 'Start'
+      : 'Serve';
+    $('serveButton').disabled = !game.freeServe || locked() || Boolean(game.bossEnemyServeBall);
     $('pauseControl').textContent = game.paused ? 'Resume' : 'Pause';
     $('pauseControl').classList.toggle('resuming', game.paused);
-    panel.querySelectorAll('.control-row button').forEach((button) => (button.disabled = game.paused));
+    paddleButtons.forEach((button) => (button.disabled = locked()));
     spinButtons.forEach((button) =>
       button.setAttribute('aria-pressed', String(Number(button.dataset.spin) === practice.spin))
     );
   };
-  function bind(id, fn) {
-    $(id).addEventListener('click', () => {
+  function bind(button, fn) {
+    button.addEventListener('click', () => {
+      if (button.disabled) return;
       fn();
       sync();
     });
   }
-  bind('practiceButton', () => {
+  function bindPaddle(button, fn) {
+    // A replay can start between the last UI sync and a pending click.
+    bind(button, () => {
+      if (game.mode === 'playing' && !locked()) fn();
+    });
+  }
+  bind($('practiceButton'), () => {
     input.cancel();
     practice.start();
   });
-  bind('runButton', () => {
+  bind($('runButton'), () => {
     input.cancel();
     game.newRun();
     canvas.focus();
   });
-  bind('angleLeft', () => practice.tilt(-1));
-  bind('angleRight', () => practice.tilt(1));
-  bind('angleAuto', () => {
+  bindPaddle($('angleLeft'), () => practice.tilt(-1));
+  bindPaddle($('angleRight'), () => practice.tilt(1));
+  bindPaddle($('angleAuto'), () => {
     game.player.angleLocked = false;
   });
-  bind('serveButton', () => {
+  bindPaddle($('serveButton'), () => {
     input.cancel();
     game.launchFreeServe();
     canvas.focus();
   });
-  bind('pauseControl', () => {
+  bind($('pauseControl'), () => {
     input.setPaused(!game.paused);
     if (!game.paused) canvas.focus();
   });
-  spinButtons.forEach((button) =>
-    button.addEventListener('click', () => {
-      practice.spinTo(Number(button.dataset.spin));
-      sync();
-    })
-  );
+  spinButtons.forEach((button) => bindPaddle(button, () => practice.spinTo(Number(button.dataset.spin))));
   return sync;
 }
