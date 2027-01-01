@@ -111,3 +111,86 @@ test('crossing the tap radius consumes serve and resume even after returning to 
   assert.equal(game.paused, false);
   assert.equal(game.freeServe, true);
 });
+
+test('touch gain and vertical movement lock apply only to relative finger drags', async () => {
+  const { game, pointer, key, win } = await relative();
+  const { x, y } = game.player;
+  assert.equal(game.touchGain, 1.5);
+  assert.equal(game.touchLock, false);
+  game.touchLock = true;
+  game.touchGain = 2;
+  pointer('down', 480, 210);
+  pointer('move', 510, 225);
+  pointer('up', 530, 230);
+  game.update(1 / 120);
+  assert.deepEqual([game.player.x, game.player.y], [x, y + 40]);
+  // A sideways-only swipe still consumes a held serve.
+  pointer('down', 400, 155);
+  pointer('up', 445, 155);
+  game.update(1 / 120);
+  assert.equal(game.freeServe, true);
+  assert.equal(game.player.x, x);
+
+  key('ArrowRight');
+  game.update(1 / 120);
+  win.emit('keyup', { code: 'ArrowRight' });
+  const keyedX = game.player.x;
+  assert.ok(keyedX > x);
+  game.touchGain = 1;
+  pointer('down', 320, 90);
+  pointer('up', 285, 70);
+  game.update(1 / 120);
+  assert.deepEqual([game.player.x, game.player.y], [keyedX, y + 20]);
+  for (const pointerType of ['pen', 'mouse', 'touch']) {
+    if (pointerType === 'touch') game.relativeDrag = false;
+    pointer('down', 120, 110, { pointerType });
+    pointer('up', 148, 193, { pointerType });
+    game.update(1 / 120);
+    assert.deepEqual([game.player.x, game.player.y], [148, 193]);
+  }
+});
+
+test('moving or scaling a fixed court during contact invalidates the tap and drag', async () => {
+  const { game, canvas, pointer, rect } = await relative();
+  game.newRun(false, { duel: { code: 'STILL', court: 'wide' } });
+  for (const key of ['left', 'top', 'width', 'height']) {
+    pointer('down', 120, 100);
+    rect[key] += 3;
+    pointer('up', 120, 100);
+    assert.equal(game.freeServe, true);
+    assert.equal(game.challenge.started, false);
+    assert.equal(canvas.hasPointerCapture(1), false);
+  }
+  pointer('down', 300, 180);
+  pointer('move', 310, 170);
+  assert.equal(game.pointer.active, true);
+  rect.height += 24;
+  pointer('move', 315, 155);
+  assert.equal(game.pointer.active, false);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  pointer('up', 315, 155);
+  assert.equal(game.freeServe, true);
+  pointer('down', 120, 120);
+  pointer('up', 120, 120);
+  assert.equal(game.challenge.started, true);
+});
+
+test('malformed gain and lock values restore safe defaults without rewriting browser storage', async () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const raw = { 'qp-relative': '1', 'qp-touch-gain': '2.00001', 'qp-touch-lock': 'true' };
+  let writes = 0;
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (key) => raw[key], setItem: () => writes++ }
+  });
+  try {
+    const { game } = await setupInput();
+    assert.equal(game.relativeDrag, true);
+    assert.equal(game.touchGain, 1.5);
+    assert.equal(game.touchLock, false);
+    assert.equal(writes, 0);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'localStorage', saved);
+    else delete globalThis.localStorage;
+  }
+});

@@ -1174,19 +1174,221 @@ dialog p.hint {
   }
 }
 
+/* A short list of choices leaves room for the objective and start button. */
+#duelPanel {
+  width: min(94vw, 480px);
+}
+#formats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 18px 0 12px;
+}
+#formats button {
+  flex-direction: column;
+  padding: 9px 0;
+  gap: 5px;
+  font-size: 14px;
+  color: #d5def6;
+}
+#formats button[aria-pressed='true'] {
+  border-color: #64eefa;
+  background: linear-gradient(180deg, #193a50, #102b43);
+  color: var(--cyan);
+}
+#formats button:hover {
+  border-color: var(--cyan);
+}
+#formats svg {
+  width: 23px;
+  height: 23px;
+}
+#duelBrief {
+  min-height: 44px;
+}
+#courtLabel {
+  min-height: 40px;
+  font-size: 14px;
+}
+#formatCourt {
+  min-width: 90px;
+  min-height: 42px;
+}
+#duelPanel .duel-strip {
+  padding: 8px 0;
+  margin: 13px 0 7px;
+}
+#library {
+  border-top: 1px solid var(--edge);
+  margin-top: 16px;
+}
+#library summary {
+  padding-block: 14px 6px;
+}
+#libraryCount {
+  font: 13px var(--mono);
+  color: var(--muted);
+  float: right;
+}
+#libraryRows {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+#libraryRows button {
+  display: grid;
+  justify-content: start;
+  padding: 9px 12px;
+  gap: 4px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#libraryRows small {
+  font-size: 13px;
+  color: var(--cyan);
+}
+#touchOptions {
+  padding: 6px 12px;
+  border-left: 2px solid var(--cyan);
+  background: #121c38;
+}
+#touchOptions select {
+  min-width: 0;
+  max-width: 57%;
+}
+#cueStatus {
+  color: var(--cyan);
+}
+#cueStatus:empty {
+  display: none;
+}
+dialog label input[type='checkbox'] {
+  flex-shrink: 0;
+}
+@media (max-width: 540px) {
+  dialog form {
+    padding: 16px;
+  }
+  #duelPanel form {
+    padding: 14px;
+  }
+  #duelPanel .code-row {
+    gap: 6px;
+  }
+  #duelPanel #duelCode {
+    font-size: 15px;
+    letter-spacing: 0.03em;
+  }
+  #formats button {
+    font-size: clamp(11px, 3.3vw, 14px);
+  }
+  #formats {
+    gap: 4px;
+    margin: 12px 0;
+  }
+  #seedFields label:first-child {
+    flex-wrap: wrap;
+    gap: 0 10px;
+  }
+  #home #duelButton {
+    font-size: clamp(12px, 3.8vw, 16px);
+    letter-spacing: 0.045em;
+  }
+  #duelPanel #duelStats strong {
+    font-size: 21px;
+  }
+}
+@media (min-width: 600px) and (max-height: 520px) {
+  #duelPanel {
+    width: min(94vw, 740px);
+  }
+  #duelForm:has(#formats:not([hidden])) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 20px;
+    align-items: center;
+    padding: 12px 18px;
+  }
+  #duelForm:has(#formats:not([hidden])) header {
+    grid-column: 1/3;
+  }
+  #duelForm:has(#formats:not([hidden])) h2 {
+    grid-area: 2/1;
+  }
+  #formats {
+    grid-area: 3/1;
+    margin: 0;
+  }
+  #formats button {
+    font-size: 12px;
+  }
+  #duelForm:has(#formats:not([hidden])) #duelBrief {
+    grid-area: 4/1;
+    margin: 0;
+    font-size: 14px;
+  }
+  #seedFields {
+    grid-area: 2/2/5/3;
+  }
+  #seedFields label:first-child {
+    flex-wrap: wrap;
+    gap: 0;
+  }
+  #duelForm:has(#formats:not([hidden])) .duel-strip {
+    grid-area: 5/1;
+    margin: 2px 0;
+  }
+  #duelForm:has(#formats:not([hidden])) #duelStart {
+    grid-area: 5/2;
+    margin: 0;
+  }
+  #library,
+  #duelNotice,
+  #linkText {
+    grid-column: 1/-1;
+  }
+  .duel-options {
+    grid-column: 2;
+  }
+}
+
 #playback {
   grid-column: 1 / 4;
   flex: 5;
   align-items: center;
   display: flex;
-  gap: 18px;
+  gap: 12px;
+  min-width: 0;
+}
+.scrub {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex: 1;
   min-width: 0;
 }
 #timeline {
   accent-color: var(--cyan);
-  height: 12px;
+  height: 44px;
+  margin: 0;
   width: 100%;
   min-width: 0;
+  cursor: pointer;
+}
+#watchClock {
+  font: 13px var(--mono);
+  white-space: nowrap;
+  color: var(--cyan);
+}
+#moments {
+  min-width: 0;
+  max-width: 130px;
+  border-radius: 8px;
+  background: #111a35;
+  border: 1px solid #49587f;
+  padding: 0 7px;
+  font-size: 14px;
+  height: 44px;
 }
 .rates {
   display: flex;
@@ -1198,12 +1400,40 @@ dialog p.hint {
 .deck:has(#playback:not([hidden])) > :is(.control-row, #serveButton) {
   display: none;
 }
+#curtain.review {
+  background: transparent;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 6px;
+}
+#curtain.review #menuButton {
+  font-size: 13px;
+  background: #0b152d;
+  border: 1px solid var(--cyan);
+}
+#curtain.review strong {
+  display: none;
+}
 @media (max-width: 760px) {
   #playback {
     grid-area: 1 / 1 / 3 / 2;
     display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.66fr);
     grid-template-rows: 1fr 1fr;
     gap: 4px;
+  }
+  .scrub {
+    grid-column: 1/-1;
+  }
+  #moments {
+    width: 100%;
+    max-width: none;
+    padding-inline: 1px;
+    font-size: 12px;
+  }
+  #watchClock {
+    font-size: 11px;
   }
   .rates button {
     flex: 1;
@@ -1217,9 +1447,131 @@ dialog p.hint {
   .deck #playback {
     display: flex;
     flex: 6;
-    gap: 12px;
+    gap: 8px;
   }
   #playback .rates button {
-    min-width: 56px;
+    min-width: 46px;
+  }
+  #moments {
+    max-width: 110px;
+  }
+}
+
+#openReview {
+  margin-top: 12px;
+}
+#reviewNow {
+  pointer-events: auto;
+  color: var(--cyan);
+}
+#curtain:has(#reviewNow:not([hidden])) strong {
+  font-size: clamp(20px, 3vw, 38px);
+}
+#saveReview {
+  width: 100%;
+  margin-top: 12px;
+}
+#reviewTable {
+  overflow: auto;
+  max-height: 32dvh;
+  margin: 16px 0 8px;
+  border-block: 1px solid var(--edge);
+}
+#reviewTable table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: clamp(12px, 3.8vw, 15px);
+}
+#reviewTable th,
+#reviewTable td {
+  text-align: center;
+  padding: 10px 3px;
+  font-variant-numeric: tabular-nums;
+}
+#reviewTable th:first-child {
+  text-align: left;
+}
+#reviewTable thead th {
+  position: sticky;
+  top: 0;
+  background: #202846;
+  color: var(--cyan);
+}
+#reviewTable tr:nth-child(even) {
+  background: #171f3b;
+}
+#reviewHint {
+  color: #ffdc81;
+}
+#runReview h2 {
+  margin-top: 10px;
+}
+@media (max-height: 350px) and (min-width: 560px) {
+  #curtain:has(#reviewNow:not([hidden])) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+}
+
+#cueCaption {
+  position: absolute;
+  inset: auto auto 6px;
+  max-width: 90%;
+  pointer-events: none;
+  padding: 4px 12px;
+  color: #ffdc81;
+  background: #03061d;
+  border: 1px solid #827139;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+#courtName {
+  overflow-wrap: anywhere;
+}
+#duelBest {
+  white-space: nowrap;
+}
+@media (max-width: 350px) {
+  #home .actions button {
+    padding-left: 12px;
+    gap: 8px;
+  }
+  #duelPanel .duel-strip {
+    gap: 6px;
+  }
+}
+
+#removeTapes {
+  margin-top: 12px;
+  width: 100%;
+  font-size: 14px;
+  color: #ffadc9;
+}
+@media (max-height: 700px) and (max-width: 540px) {
+  #runReview form {
+    padding: 10px 14px;
+  }
+  #runReview p {
+    font-size: 14px;
+    margin-top: 8px;
+  }
+  #runReview #reviewTitle {
+    margin: 0;
+    font-size: 23px;
+  }
+  #runReview #reviewTable {
+    margin: 10px 0 6px;
+  }
+  #runReview label {
+    font-size: 14px;
+  }
+}
+@media (min-width: 541px) and (max-width: 860px) {
+  #home #duelButton {
+    font-size: 13px;
+    letter-spacing: 0.03em;
   }
 }

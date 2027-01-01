@@ -15,7 +15,7 @@ export class Renderer {
     this.arena();
     this.zones();
     this.previews();
-    const target = g.practice.target();
+    const target = g.challenge?.ring ?? g.practice.target();
     if (target) {
       ctx.save();
       ctx.strokeStyle = Colors.gold;
@@ -23,15 +23,28 @@ export class Renderer {
       ctx.beginPath();
       ctx.arc(target.x, target.y, target.r, 0, Math.PI * 2);
       ctx.stroke();
+      if (g.challenge?.ring) {
+        ctx.fillStyle = 'rgba(255,215,100,.10)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(target.x, target.y, target.r / 3, 0, Math.PI * 2);
+        ctx.strokeStyle = '#fff6c2';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.font = 'bold 14px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = Colors.gold;
+        ctx.fillText(g.challenge.targets + 1 + ' / 8', target.x, target.y + target.r + 20);
+      }
       ctx.fillStyle = Colors.gold;
       ctx.fillRect(target.x - 2, target.y - 2, 4, 4);
       ctx.restore();
     }
     this.blocks();
     this.paddle(g.player, g.player.inv > 0 ? 0.55 : 1, true);
-    this.paddle(g.enemy, g.enemy.stun > 0 ? 0.55 : 1, false);
+    if (!g.challenge?.ring) this.paddle(g.enemy, g.enemy.stun > 0 ? 0.55 : 1, false);
     this.stamina(g.player, true);
-    this.stamina(g.enemy, false);
+    if (!g.challenge?.simple) this.stamina(g.enemy, false);
     this.balls();
     this.effects();
     if (g.flash > 0 && !g.reducedMotion) {
@@ -328,7 +341,7 @@ export class Renderer {
       ctx.restore();
       return;
     }
-    const points = serveGuide(this.game),
+    const points = this.game.challenge?.kind === 'survival' ? [] : serveGuide(this.game),
       ctx = this.ctx;
     if (points.length > 1) {
       ctx.save();
@@ -345,7 +358,7 @@ export class Renderer {
     this.drawTrails();
     for (const ball of this.game.balls) this.spinViz(ball.x, ball.y, ball.r, ball.spin, speedOf(ball), 1);
     const held = this.game.freeServeBall;
-    if (held) {
+    if (held && this.game.challenge?.kind !== 'survival') {
       const ctx = this.ctx;
       const pulse = 0.75 + Math.sin(this.game.reducedMotion ? 0 : held.pulse * 7) * 0.18;
       ctx.save();

@@ -1,3 +1,5 @@
+import { configureChallenge, crossRing, queueFeed } from './challenges.js';
+import { CampaignLog } from './campaign.js';
 import { Duel } from './duel.js';
 import { makeRandom } from './random.js';
 import { Practice } from './practice-controls.js';
@@ -39,6 +41,8 @@ export class Game {
     this.level = 0;
     this.score = 0;
     this.best = readBestScore();
+    this.assistedBest = readBestScore('qp-aided-best');
+    this.recoveryAid = readSetting('qp-recovery') === '1';
     this.clock = 0;
     this.combo = 0;
     this.comboTimer = 0;
@@ -106,6 +110,7 @@ export class Game {
     return clamp((this.level - CFG.minLevel) / (CFG.maxLevel - CFG.minLevel), 0, 1);
   }
   isBossLevel(level = this.level) {
+    if (this.challenge?.simple) return false;
     return level === 0 || (level > 0 && level % 10 === 0) || level === CFG.maxLevel;
   }
   startLevel() {
@@ -200,10 +205,13 @@ export class Game {
     } else this.button.hidden = true;
   }
   saveBest() {
-    if (!this.challenge && !this.practiceMode && this.score > this.best) {
-      this.best = this.score;
-      writeSetting('thats-a-paddlin-best', this.best);
-    }
+    if (this.challenge || this.practiceMode) return;
+    const field = this.assisted ? 'assistedBest' : 'best';
+    const key = this.assisted ? 'qp-aided-best' : 'thats-a-paddlin-best';
+    this[field] = Math.max(this[field], readBestScore(key));
+    if (this.score <= this[field]) return;
+    this[field] = this.score;
+    writeSetting(key, this.score);
   }
   speak(text, color = Colors.text, life = 5.2) {
     this.dialogue = { text, color, life, maxLife: life };
@@ -254,11 +262,17 @@ export class Game {
     return items[Math.floor(this.random() * items.length)];
   }
   newRun(practice = false, options = {}) {
+    if (this.mode === 'playing' && this.campaign) this.archiveRun?.('restart');
     this.challenge = options.duel ? new Duel(options.duel) : null;
+    this.campaign = practice || this.challenge ? null : new CampaignLog();
+    this.assisted = !practice && !this.challenge && (options.recoveryAid ?? this.recoveryAid);
     this.useSeed(this.challenge?.seed ?? options.seed);
-    if (this.challenge) this.resize(this.challenge.width, this.challenge.height);
-    this.beforeRound?.();
-    this.onNewRun?.();
+    // A replay seek stays on the same logical court and keeps the scrubber focused.
+    if (!options.seeking) {
+      if (this.challenge) this.resize(this.challenge.width, this.challenge.height);
+      this.beforeRound?.();
+      this.onNewRun?.();
+    }
     this.practice.reset();
     this.practiceMode = practice;
     this.keys.clear();
@@ -269,6 +283,7 @@ export class Game {
     this.bossPhase = !practice && this.isBossLevel(this.startLevel()) ? 'offense' : null;
     Object.assign(this, {
       clock: 0,
+      caption: null,
       mode: 'playing',
       paused: false,
       level: practice ? CFG.minLevel : this.startLevel(),
@@ -304,7 +319,7 @@ export class Game {
     this.pointer.x = this.player.x;
     this.pointer.y = this.player.y;
     this.enemy = this.makeEnemy();
-    if (this.challenge) this.enemy.hp = this.enemy.maxHp = 7;
+    if (this.challenge) configureChallenge(this);
     this.fillBlocks();
     this.clampActors();
     this.prepareFreeServe();
@@ -360,10 +375,25 @@ export class Game {
     this.prepareFreeServe();
     this.syncButton();
   }
+  windUp() {
+    this.cue?.('warning', 1);
+    this.balls = [];
+    this.freeServe = true;
+    this.freeServeBall = null;
+    this.bossEnemyServeBall = {
+      x: this.enemy.x - 38,
+      y: this.enemy.y,
+      r: CFG.ball.r,
+      spin: 0,
+      timer: CFG.boss.defenseServeDelay,
+      pulse: 0
+    };
+  }
   hitEnemy(damage, x, y) {
     if (this.practiceMode) return this.prepareFreeServe();
     if (this.mode !== 'playing' || !this.enemy || this.levelClearLock) return;
     let n = Math.max(1, Math.floor(damage));
+    this.challenge?.mark('point');
     this.cue?.('point', 1);
     this.enemy.hp -= n;
     this.enemy.stun = Math.max(this.enemy.stun || 0, 0.14);
@@ -373,51 +403,52 @@ export class Game {
 
     if (this.isBossLevel() && this.bossPhase !== 'defense') {
       this.bossPhase = 'defense';
-      this.cue?.('warning', 1);
       this.enemy.hp = Math.max(2, Math.ceil(this.enemy.maxHp * CFG.boss.defenseHpRatio));
       // Show the remaining phase on its own health scale.
       this.enemy.maxHp = this.enemy.hp;
-      this.balls = [];
-      this.freeServe = true;
-      this.freeServeBall = null;
-      this.bossEnemyServeBall = {
-        x: this.enemy.x - 38,
-        y: this.enemy.y,
-        r: CFG.ball.r,
-        spin: 0,
-        timer: CFG.boss.defenseServeDelay,
-        pulse: 0
-      };
+      this.windUp();
+      this.challenge?.mark('phase');
       this.notify('DEFEND', Colors.pink, 1.1);
       return;
     }
 
     if (!this.challenge) {
       // Small, predictable recovery between fights. Never heal a failed attempt.
-      const healed = Math.min(this.mods.maxHp - this.player.hp, this.isBossLevel() ? 2 : 1);
+      const recovery = this.assisted ? this.mods.maxHp : this.isBossLevel() ? 2 : 1;
+      const healed = Math.min(this.mods.maxHp - this.player.hp, recovery);
       this.player.hp += healed;
       this.recovered = healed;
     }
+    this.campaign?.clear(this);
     clearLevel(this, this.isBossLevel() ? 'BOSS CLEAR' : 'LEVEL CLEAR');
   }
-  hurtPlayer(n) {
+  hurtPlayer(n, cause = 'misses') {
     if (this.practice.drill) return this.practice.grade(false);
     if (this.practiceMode) return this.prepareFreeServe();
     if (this.player.inv > 0) return;
     if ((this.mods.phaseShields || 0) > 0) {
       this.mods.phaseShields--;
+      this.campaign?.count('saves');
+      this.challenge?.mark('shield');
       this.cue?.('shield', -1);
       this.notify('PHASE SLIP', Colors.cyan, 0.75);
       return;
     }
     if (this.mods.shield > 0) {
       this.mods.shield--;
+      this.campaign?.count('saves');
+      this.challenge?.mark('shield');
       this.cue?.('shield', -1);
       this.notify('SHIELD ABSORBED', Colors.cyan, 0.75);
       this.burst(this.player.x, this.player.y, Colors.cyan, 24);
       return;
     }
+    if (this.challenge) {
+      this.challenge.damage += n;
+      this.challenge.mark('hurt');
+    }
     this.cue?.('damage', -1);
+    this.campaign?.count(cause, Math.min(n, this.player.hp));
     this.player.hp -= n;
     this.player.inv = 1;
     this.combo = 0;
@@ -465,7 +496,12 @@ export class Game {
   launchFreeServe() {
     if (this.mode !== 'playing' || this.paused || !this.freeServe || this.bossEnemyServeBall) return false;
     if (this.practice.drill) return this.practice.feed();
+    this.campaign?.serve(this);
     this.challenge?.serve(this);
+    if (this.challenge?.kind === 'survival') {
+      queueFeed(this);
+      return true;
+    }
     this.freeServe = false;
     for (let i = 0; i <= this.mods.extraBalls; i++) {
       const b = serveBall(this, i);
@@ -674,7 +710,7 @@ export class Game {
     }
   }
   targetBlocks() {
-    return this.practiceMode ? 0 : targetBlocks(this);
+    return this.practiceMode || this.challenge?.simple ? 0 : targetBlocks(this);
   }
   spawnRect(type) {
     return spawnRect(this, type);
@@ -759,6 +795,7 @@ export class Game {
       return;
     }
     this.clock += dt;
+    if (!this.freeServe || this.bossEnemyServeBall) this.campaign?.step(this, dt);
     if (this.bossEnemyServeBall && this.enemy) {
       const held = this.bossEnemyServeBall;
       held.x = this.enemy.x - 38;
@@ -767,8 +804,8 @@ export class Game {
       held.timer -= dt;
       this.freeServe = true;
       if (held.timer <= 0) {
-        const v = (CFG.ball.startSpeed + Math.max(0, this.level) * 8) * 1.03;
-        const aim = clamp((this.player.y - this.enemy.y) / Math.max(160, this.H), -0.46, 0.46);
+        const v = held.speed ?? (CFG.ball.startSpeed + Math.max(0, this.level) * 8) * 1.03;
+        const aim = held.aim ?? clamp((this.player.y - this.enemy.y) / Math.max(160, this.H), -0.46, 0.46);
         this.bossEnemyServeBall = null;
         this.freeServe = false;
         this.makeBall(
@@ -779,7 +816,8 @@ export class Game {
           clamp(aim * 1.7, -1.1, 1.1),
           'enemy'
         );
-        this.notify('BOSS SERVE', Colors.pink, 0.8);
+        if (this.challenge?.kind === 'survival') this.cue?.('serve', 1);
+        else this.notify('BOSS SERVE', Colors.pink, 0.8);
       }
     }
 
@@ -793,7 +831,7 @@ export class Game {
     this.updateBlocks(dt);
     if (this.challenge) this.challenge.playerStep(this, dt);
     else this.updatePlayer(dt);
-    this.updateEnemy(dt);
+    if (!this.challenge?.simple) this.updateEnemy(dt);
     this.updateBalls(dt);
     this.updateQuantum(dt);
     this.updateEffects(dt);
@@ -972,12 +1010,18 @@ export class Game {
         if (b.y < this.arenaTop() + b.r) this.wallBounce(b, true);
         if (b.y > this.arenaBottom() - b.r) this.wallBounce(b, false);
         if (this.practiceMode) this.practice.checkTarget(b);
+        if (this.challenge?.kind === 'precision' && crossRing(this, b)) break;
         const playerHit = this.paddleHit(b, this.player, true);
+        if (playerHit && this.challenge?.kind === 'survival') {
+          this.balls.length = 0;
+          this.addScore(120, this.player.x, this.player.y, 'RETURN');
+          break;
+        }
         if (playerHit && this.practice.drill) {
           this.practice.grade(true);
           break;
         }
-        const enemyHit = !playerHit && this.paddleHit(b, this.enemy, false);
+        const enemyHit = !this.challenge?.simple && !playerHit && this.paddleHit(b, this.enemy, false);
         // Start a fresh sweep after a rebound; never hit objects behind the paddle.
         if (playerHit || enemyHit) {
           b.prevX = b.x;
@@ -1112,9 +1156,11 @@ export class Game {
     // Bound a return by the time from midfield to the starting paddle.
     // Forward shots can still accelerate. A nearby rebound has less runway.
     const distance = this.W / 2 - Math.min(70, this.W / 4);
+    const tempo =
+      this.challenge?.kind === 'survival' ? this.challenge.ticks / this.challenge.limit : this.levelT();
     const cap =
       b.vx < 0
-        ? Math.min(3000, distance / (0.32 - 0.1 * this.levelT()))
+        ? Math.min(3000, distance / (0.32 - 0.1 * tempo))
         : Math.min(4200, Math.max(610, this.W * 2.45));
     if (speed > cap) {
       b.vx *= cap / speed;
@@ -1243,7 +1289,11 @@ export class Game {
       inc = Math.max(CFG.ball.minSpeed, speedOf(b)),
       late = 1 + (1 - hit.t) * 0.1 + hit.penetration * 0.006 + (this.mods.repulsor || 0);
     if (side) {
-      if (this.challenge) this.challenge.returns++;
+      this.campaign?.count('returns');
+      if (this.challenge) {
+        this.challenge.returns++;
+        this.challenge.mark('hit');
+      }
       const n = { x: Math.cos(p.angle), y: Math.sin(p.angle) },
         tan = { x: -Math.sin(p.angle), y: Math.cos(p.angle) },
         bn = -(b.vx * n.x + b.vy * n.y),
@@ -1379,7 +1429,7 @@ export class Game {
       this.addScore(this.blockScore(o), x, y, o.type.toUpperCase());
     }
     // A fatal spike must save the destruction bonus as part of this score.
-    if (o.type === 'spike' && b.lastHit !== 'player' && !this.mods.phaseSafe) this.hurtPlayer(1);
+    if (o.type === 'spike' && b.lastHit !== 'player' && !this.mods.phaseSafe) this.hurtPlayer(1, 'spikes');
   }
   teleportBall(b, o) {
     let holes = this.blocks.filter((x) => (x.type === 'portal' || x.type === 'wormhole') && x !== o),

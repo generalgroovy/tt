@@ -1,3 +1,4 @@
+import { FORMATS, validFormat, limitFor, nextBoss, queueFeed } from './challenges.js';
 import { STEP } from './timing.js';
 
 export const COURTS = {
@@ -17,7 +18,9 @@ export function readLink(hash) {
   const params = new URLSearchParams(hash.replace(/^#/, ''));
   const code = cleanCode(params.get('duel'));
   const court = params.get('court');
-  return code && validCourt(court) ? { code, court } : null;
+  const kind = params.get('mode') ?? 'duel';
+  if (!code || !validCourt(court) || !validFormat(kind)) return null;
+  return kind === 'duel' ? { code, court } : { code, court, kind };
 }
 
 // A replay stores the pose the simulation actually saw, not raw events.
@@ -36,20 +39,65 @@ function applyPose(g, pose) {
   p.vy = (p.y - p.oldY) / STEP;
 }
 
+export const MARKS = {
+  hit: 'Return',
+  point: 'Point',
+  shield: 'Shield',
+  hurt: 'Health lost',
+  phase: 'Boss serve',
+  boss: 'Boss cleared',
+  ring: 'Target hit',
+  miss: 'Missed ring'
+};
+
+function validEvents(list, ticks, valid) {
+  let prev = -1;
+  return (
+    Array.isArray(list) &&
+    list.length <= 512 &&
+    list.every((entry) => {
+      if (!Array.isArray(entry) || entry.length !== 2) return false;
+      const [t, value] = entry;
+      if (!Number.isInteger(t) || t < 0 || t <= prev || t > ticks || !valid(value)) return false;
+      prev = t;
+      return true;
+    })
+  );
+}
+
 export function decodeReplay(raw) {
-  if (!raw || raw.length > 1200000) return null;
+  if (typeof raw !== 'string' || raw.length > 1500000) return null;
   try {
     const data = JSON.parse(raw);
-    const { version, code, court, frames, ticks, score, outcome } = data;
+    const {
+      version,
+      code,
+      court,
+      frames,
+      ticks,
+      score,
+      outcome,
+      kind = 'duel',
+      marks = [],
+      launches = []
+    } = data;
+    if (
+      !validFormat(kind) ||
+      !validEvents(marks, ticks, (v) => typeof v === 'string' && Object.hasOwn(MARKS, v)) ||
+      !validEvents(launches, ticks, (v) => Number.isFinite(v) && Math.abs(v) <= 1.18) ||
+      (launches.length && (kind !== 'precision' || launches[0][0] === 0))
+    )
+      return null;
+    const limit = limitFor(kind);
     if (
       version !== RULESET ||
       !code ||
       cleanCode(code) !== code ||
       !validCourt(court) ||
-      (outcome === 'time' && ticks !== DUEL_TICKS) ||
+      (outcome === 'time' && ticks !== limit) ||
       !Number.isInteger(ticks) ||
       ticks < 1 ||
-      ticks > DUEL_TICKS ||
+      ticks > limit ||
       !Number.isSafeInteger(score) ||
       score < 0 ||
       !['win', 'loss', 'time'].includes(outcome) ||
@@ -83,19 +131,28 @@ export function decodeReplay(raw) {
         return null;
       last = t;
     }
-    return { version, code, court, ticks, score, outcome, frames };
+    return { version, code, court, kind, ticks, score, outcome, frames, marks, launches };
   } catch {
     return null;
   }
 }
 
 export class Duel {
-  constructor({ code, court, replay = null }) {
+  constructor({ code, court, replay = null, kind = replay?.kind ?? 'duel' }) {
+    if (!validFormat(kind)) throw Error('Invalid challenge format');
     if (!code || cleanCode(code) !== code || !validCourt(court)) throw Error('Invalid duel');
     this.code = code;
     this.court = court;
     [this.width, this.height] = COURTS[court];
-    this.seed = 'duel-' + RULESET + '-' + court + '-' + code;
+    this.kind = kind;
+    this.rules = FORMATS[kind];
+    this.limit = limitFor(kind);
+    this.seed = kind + '-' + RULESET + '-' + court + '-' + code;
+    this.simple = kind === 'survival' || kind === 'precision';
+    this.targets = this.centres = this.shots = this.bosses = this.damage = 0;
+    this.marks = [];
+    this.launches = [];
+    this.nextLaunch = 0;
     this.ticks = 0;
     this.frames = [];
     this.index = 0;
@@ -106,10 +163,18 @@ export class Duel {
     this.breaks = 0;
   }
   get seconds() {
-    return Math.ceil((DUEL_TICKS - this.ticks) * STEP);
+    return Math.ceil((this.limit - this.ticks) * STEP);
+  }
+  mark(label) {
+    if (this.replay || this.marks.length >= 512) return;
+    if (this.marks.at(-1)?.[0] === this.ticks) this.marks.pop();
+    this.marks.push([this.ticks, label]);
   }
   serve(g) {
-    if (this.started) return;
+    if (this.started) {
+      if (!this.replay && this.kind === 'precision') this.launches.push([this.ticks, g.spinIntent]);
+      return;
+    }
     if (this.replay) applyPose(g, this.replay.frames[0]);
     else this.frames.push(sample(g, 0));
     this.started = true;
@@ -128,16 +193,35 @@ export class Duel {
     }
   }
   afterStep(g) {
-    const win = g.mode === 'cleared';
-    if (
-      !win &&
-      g.mode !== 'gameover' &&
-      this.ticks < DUEL_TICKS &&
-      (!this.replay || this.ticks < this.replay.ticks)
-    )
-      return;
-    this.outcome = win ? 'win' : g.mode === 'gameover' ? 'loss' : 'time';
-    this.bonus = win ? this.seconds * 50 + g.player.hp * 100 : 0;
+    const expired = this.ticks >= this.limit;
+    if (this.kind === 'precision' && this.replay) {
+      const shot = this.replay.launches?.[this.nextLaunch];
+      if (shot && shot[0] === this.ticks) {
+        this.nextLaunch++;
+        g.spinIntent = shot[1];
+        g.launchFreeServe();
+      }
+    }
+    const lost = g.mode === 'gameover';
+    let win = g.mode === 'cleared';
+    if (this.kind === 'rush' && win) {
+      this.bosses++;
+      this.mark('boss');
+      win = this.bosses === 3;
+      if (!win && !expired) nextBoss(g);
+    }
+    if (this.kind === 'precision') win = this.targets >= 8;
+    if (this.kind === 'survival') {
+      win = expired && !lost;
+      if (!expired && !lost && !g.balls.length && !g.bossEnemyServeBall) queueFeed(g);
+    }
+    if (!win && !lost && !expired && (!this.replay || this.ticks < this.replay.ticks)) return;
+    this.outcome = win ? 'win' : lost ? 'loss' : 'time';
+    this.bonus = win
+      ? this.seconds * 50 +
+        (this.kind === 'precision' ? 0 : g.player.hp * 100) +
+        (this.kind === 'survival' ? 1000 : 0)
+      : 0;
     g.score += this.bonus;
     g.mode = 'duel-result';
     if (this.replay) {
@@ -150,6 +234,9 @@ export class Duel {
   recording(score) {
     return {
       version: RULESET,
+      kind: this.kind,
+      marks: this.marks,
+      launches: this.launches,
       code: this.code,
       court: this.court,
       frames: this.frames,

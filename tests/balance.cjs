@@ -15,12 +15,14 @@ function pickUpgrade(game) {
 
 // Enter a stage through ordinary upgrade choices. Skipping earlier fights means a
 // fresh health pool, not the losses and healing a continuing player would carry.
-function prepare(Game, width, height, level, seed) {
+function prepare(Game, width, height, level, seed, aid = false) {
   const game = new Game({ style: {} }, { hidden: true });
   game.resize(width, height);
   game.reducedMotion = true;
   game.skipIntro = false;
+  game.recoveryAid = aid;
   game.newRun(false, { seed });
+  assert.equal(game.assisted, aid, 'expected the requested campaign recovery rule');
   while (game.level < level) {
     const previous = game.level;
     game.createDraft();
@@ -99,11 +101,14 @@ function play(Game, step, width, height, level, seed, seconds = 45) {
 
 // Exercise the real transition path. No forced clears or mid-run resets.
 // Count only healing applied at round completion.
-function campaign(Game, step, width, height, seed, full) {
-  const game = prepare(Game, width, height, -5, seed);
+function campaign(Game, step, width, height, seed, full, aid = false) {
+  const game = prepare(Game, width, height, -5, seed, aid);
   const interval = Math.round(0.1 / step);
   const limit = Math.round((full ? 1800 : 300) / step);
-  let tick = 0,
+  let round,
+    fights = 0,
+    bosses = 0,
+    tick = 0,
     recovered = 0,
     damage = 0,
     lowestHp = game.player.hp;
@@ -118,6 +123,13 @@ function campaign(Game, step, width, height, seed, full) {
       assert.notEqual(game.mode, 'upgrade', 'draft must advance');
       continue;
     }
+    // Sample on entry, after upgrade effects. This also covers automatic grants.
+    // The defense phase stays in the same round as the first boss phase.
+    if (game.mode === 'playing' && game.level !== round?.level) {
+      round = { level: game.level, hp: game.player.hp, maxHp: game.mods.maxHp, damage };
+      fights++;
+      if (game.isBossLevel()) bosses++;
+    }
     if (game.freeServe && !game.bossEnemyServeBall) assert.ok(game.launchFreeServe());
     if (tick % interval === 0) steer(game);
     const before = game.mode;
@@ -130,13 +142,19 @@ function campaign(Game, step, width, height, seed, full) {
   return {
     court: width + 'x' + height,
     seed,
+    aid,
     result,
     level: game.level,
     seconds: Math.round(tick * step),
     lowestHp,
     remainingHp: game.player.hp,
     recovered,
-    damage
+    damage,
+    fights,
+    bosses,
+    lossStartHp: result === 'gameover' ? round.hp : null,
+    lossMaxHp: result === 'gameover' ? round.maxHp : null,
+    lossDamage: result === 'gameover' ? damage - round.damage : null
   };
 }
 
@@ -178,15 +196,22 @@ if (require.main === module) {
     const args = process.argv.slice(2);
     const full = args.includes('--campaign');
     const short = args.includes('--opening');
+    const aid = args.includes('--aid');
     assert.ok(!(full && short), 'Choose either --campaign or --opening.');
-    const counts = args.filter((arg) => !['--json', '--opening', '--campaign'].includes(arg));
+    assert.ok(
+      !aid || full || short,
+      'Use --aid with --campaign or --opening to measure recovery between fights.'
+    );
+    const counts = args.filter((arg) => !['--json', '--opening', '--campaign', '--aid'].includes(arg));
     const trials = Number(counts[0] ?? (full ? 1 : 3));
     assert.ok(counts.length <= 1, 'Provide one trial count.');
     assert.ok(Number.isInteger(trials) && trials >= 1 && trials <= 32, 'Choose 1 to 32 trials per stage.');
     const rows =
       full || short
         ? courts.flatMap(([w, h]) =>
-            Array.from({ length: trials }, (_, i) => campaign(Game, STEP, w, h, 'balance-' + (i + 1), full))
+            Array.from({ length: trials }, (_, i) =>
+              campaign(Game, STEP, w, h, 'balance-' + (i + 1), full, aid)
+            )
           )
         : sample(Game, STEP, trials);
     if (args.includes('--json')) console.log(JSON.stringify(rows));

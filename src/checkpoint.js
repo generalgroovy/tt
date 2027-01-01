@@ -10,8 +10,9 @@ const bounded = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max
 export function decodeCheckpoint(raw) {
   if (!raw || raw.length > 4096) return null;
   try {
-    const { level, score, hp, shield, phaseShields, relics } = JSON.parse(raw);
+    const { level, score, hp, shield, phaseShields, relics, assisted } = JSON.parse(raw);
     if (
+      (assisted !== undefined && typeof assisted !== 'boolean') ||
       !bounded(level, CFG.minLevel + 1, CFG.maxLevel) ||
       !bounded(score, 0, Number.MAX_SAFE_INTEGER) ||
       !bounded(hp, 1, 12) ||
@@ -27,7 +28,7 @@ export function decodeCheckpoint(raw) {
       if (id !== 'bonus' && !Relics.some((r) => r.id === id)) return null;
       if (UPGRADE_RULES[id][0] > Math.max(0, start + index)) return null;
     }
-    return { level, score, hp, shield, phaseShields, relics };
+    return { level, score, hp, shield, phaseShields, relics, ...(assisted ? { assisted: true } : {}) };
   } catch {
     return null;
   }
@@ -40,7 +41,9 @@ export function installCheckpoint(game, button) {
     button.hidden = !saved;
     if (saved)
       button.textContent =
-        'Continue · ' + (saved.level < 0 ? 'Training ' + (saved.level + 6) : 'Level ' + saved.level);
+        'Continue · ' +
+        (saved.level < 0 ? 'Training ' + (saved.level + 6) : 'Level ' + saved.level) +
+        (saved.assisted ? ' · Aid' : '');
     return saved;
   }
   game.onNewRun = () => {
@@ -54,6 +57,7 @@ export function installCheckpoint(game, button) {
       hp: player.hp,
       shield: mods.shield,
       phaseShields: mods.phaseShields,
+      ...(game.assisted ? { assisted: true } : {}),
       relics
     });
     if (writeSetting(KEY, raw)) owned = raw;
@@ -69,7 +73,8 @@ export function installCheckpoint(game, button) {
     if (!['title', 'gameover', 'victory'].includes(game.mode)) return;
     const saved = refresh();
     if (!saved) return;
-    game.newRun();
+    game.newRun(false, { recoveryAid: Boolean(saved.assisted) });
+    game.campaign.resumed = true;
     owned = readSetting(KEY);
     game.relics = saved.relics;
     for (const id of saved.relics) {

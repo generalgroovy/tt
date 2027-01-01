@@ -48,12 +48,22 @@ async function setup(t, saved = {}, options = {}) {
     volume = element(),
     value = element(),
     stereo = element(),
+    focus = element(),
+    choice = element(),
+    status = element(),
+    help = element(),
     preview = element();
+  choice.value = 'pair';
+  help.open = true;
   const ui = {
     soundSettings: panel,
     soundVolume: volume,
     volumeValue: value,
     stereoCues: stereo,
+    focusAudio: focus,
+    cueChoice: choice,
+    cueStatus: status,
+    infoPanel: help,
     testSound: preview
   };
   doc.getElementById = (id) => ui[id];
@@ -83,6 +93,7 @@ async function setup(t, saved = {}, options = {}) {
     }
     async resume() {
       if (options.block) throw Error('gesture blocked');
+      if (options.resumeAfter) await options.resumeAfter;
       this.state = 'running';
     }
     async close() {
@@ -124,12 +135,30 @@ async function setup(t, saved = {}, options = {}) {
     t.after(() => (prior ? Object.defineProperty(globalThis, key, prior) : delete globalThis[key]));
   }
   const cue = installSound(button);
-  return { doc, button, panel, volume, value, stereo, preview, contexts, oscillators, pans, gains, cue };
+  return {
+    doc,
+    button,
+    panel,
+    volume,
+    value,
+    stereo,
+    focus,
+    choice,
+    status,
+    help,
+    preview,
+    contexts,
+    oscillators,
+    pans,
+    gains,
+    cue
+  };
 }
 
 test('a muted reload waits for unmute and remembers the prior level', async (t) => {
   const a = await setup(t, { 'qp-sound': 'off', 'qp-volume': '35' });
   assert.equal(a.preview.disabled, true);
+  assert.match(a.status.textContent, /Muted/);
   assert.equal(a.volume.value, '0');
   await a.doc.emit('pointerdown');
   a.cue('point');
@@ -137,6 +166,7 @@ test('a muted reload waits for unmute and remembers the prior level', async (t) 
   await a.button.emit('click');
   assert.equal(a.button['aria-pressed'], 'true');
   assert.equal(a.value.textContent, '35%');
+  assert.doesNotMatch(a.status.textContent, /Muted/);
   assert.equal(a.gains[0].gain.value, 0.35);
   await a.doc.emit('keydown');
   assert.equal(a.contexts.length, 1);
@@ -230,6 +260,7 @@ test('blocked Web Audio retries on a gesture, unsupported stereo falls back to m
   a.cue('point');
   assert.equal(a.contexts[0].state, 'closed');
   assert.equal(a.panel.hidden, true);
+  assert.match(a.status.textContent, /unavailable/);
 });
 
 for (const condition of ['missing', 'denied']) {
@@ -238,7 +269,101 @@ for (const condition of ['missing', 'denied']) {
     await a.doc.emit('pointerdown');
     assert.equal(a.button.hidden, true);
     assert.equal(a.panel.hidden, true);
+    assert.match(a.status.textContent, /unavailable/);
     a.cue('serve');
     assert.equal(a.oscillators.length, 0);
   });
 }
+
+test('Focus filters blocks and halves paddle peaks while keeping decision cues at full level', async (t) => {
+  const saved = {};
+  const a = await setup(t, saved);
+  await a.doc.emit('keydown');
+  assert.equal(a.focus.checked, false);
+  a.focus.checked = true;
+  a.focus.emit('change');
+  assert.equal(saved['qp-audio-focus'], 'on');
+  a.cue('block');
+  assert.equal(a.oscillators.length, 0);
+  for (const name of ['hit', 'serve', 'warning', 'damage', 'point', 'target']) a.cue(name);
+  assert.deepEqual(
+    a.gains.slice(1).map((g) => g.gain.peak),
+    [0.05, 0.1, 0.12, 0.12, 0.1, 0.09]
+  );
+  a.oscillators[0].onended();
+  a.cue('shield');
+  assert.equal(a.gains.at(-1).gain.peak, 0.08);
+  a.focus.checked = false;
+  a.focus.emit('change');
+  assert.equal(saved['qp-audio-focus'], 'off');
+  a.cue('block');
+  a.cue('hit');
+  assert.deepEqual(
+    a.gains.slice(-2).map((g) => g.gain.peak),
+    [0.06, 0.1]
+  );
+});
+
+test('selecting each cue explains it silently and lets listeners preview it even with Focus on', async (t) => {
+  const a = await setup(t, { 'qp-audio-focus': 'on', 'qp-stereo': 'on' });
+  assert.equal(a.focus.checked, true);
+  for (const [name, hz, pan, meaning] of [
+    ['warning', 115, 0.75, /boss/],
+    ['shield', 1250, -0.75, /shield/],
+    ['damage', 175, -0.75, /Health/],
+    ['target', 500, 0, /ring/],
+    ['point', 340, 0.75, /rival/],
+    ['block', 720, 0, /Focus silences blocks/]
+  ]) {
+    const count = a.oscillators.length;
+    a.choice.value = name;
+    a.choice.emit('change');
+    assert.equal(a.oscillators.length, count);
+    assert.match(a.status.textContent, meaning);
+    await a.preview.emit('click');
+    assert.equal(a.oscillators.length, count + 1);
+    assert.equal(a.oscillators.at(-1).frequency.initial, hz);
+    assert.equal(a.pans.at(-1).pan.value, pan);
+    assert.match(a.status.textContent, /Preview/);
+  }
+  a.choice.value = 'pair';
+  a.choice.emit('change');
+  await a.preview.emit('click');
+  assert.equal(a.gains.at(-1).gain.peak, 0.1);
+  assert.match(a.status.textContent, /Left then right/);
+  a.help.emit('close');
+  assert.ok(a.oscillators.every((voice) => voice.end === 0));
+  a.cue('serve');
+  assert.equal(a.oscillators.at(-1).frequency.initial, 580);
+  assert.ok(a.oscillators.at(-1).end > 0);
+});
+
+test('a blocked preview offers retry and never reports playback until the context runs', async (t) => {
+  const opts = { initial: 'suspended', block: true, mono: true };
+  const a = await setup(t, {}, opts);
+  await a.preview.emit('click');
+  assert.match(a.status.textContent, /paused/);
+  assert.match(a.status.textContent, /Mono only/);
+  assert.equal(a.oscillators.length, 0);
+  opts.block = false;
+  await a.preview.emit('click');
+  assert.doesNotMatch(a.status.textContent, /paused/);
+  assert.equal(a.oscillators.length, 2);
+});
+
+test('a cue change cancels a preview still waiting on an audio permission gesture', async (t) => {
+  let release;
+  const resumeAfter = new Promise((resolve) => {
+    release = resolve;
+  });
+  const a = await setup(t, {}, { initial: 'suspended', resumeAfter });
+  const pending = a.preview.emit('click');
+  a.choice.value = 'warning';
+  a.choice.emit('change');
+  release();
+  await pending;
+  assert.equal(a.oscillators.length, 0);
+  assert.match(a.status.textContent, /boss/);
+  await a.preview.emit('click');
+  assert.equal(a.oscillators.length, 1);
+});

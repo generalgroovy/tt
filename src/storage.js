@@ -16,7 +16,7 @@ export function writeSetting(key, value) {
   }
 }
 
-export function readBestScore() {
-  const value = Number(readSetting('thats-a-paddlin-best', '0'));
+export function readBestScore(key = 'thats-a-paddlin-best') {
+  const value = Number(readSetting(key, '0'));
   return Number.isFinite(value) && value >= 0 ? value : 0;
 }

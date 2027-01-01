@@ -84,7 +84,7 @@ test('playback disables paddle actions, leaves pause available and unlocks contr
   };
   angles[0].click(); // A pending click can arrive before the first replay frame.
   sync();
-  assert.equal(status.textContent, 'Replay · Watch your last attempt.');
+  assert.match(status.textContent, /Replay.*key play/);
   for (const control of [...angles, spin, serve]) {
     assert.equal(control.disabled, true);
     control.click();

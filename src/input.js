@@ -1,7 +1,8 @@
 import { clamp } from './utils.js';
+import { readSetting, writeSetting } from './storage.js';
 
 const TAP_RADIUS = 8; // CSS pixels, independent of the canvas backing resolution
-const TOUCH_VERTICAL_GAIN = 1.5;
+const verticalGain = (value) => (value === '1' || value === '2' ? Number(value) : 1.5);
 const HELD_KEYS = new Set([
   'ArrowLeft',
   'ArrowRight',
@@ -16,6 +17,39 @@ const HELD_KEYS = new Set([
   'ShiftLeft',
   'ShiftRight'
 ]);
+
+function installTouchSettings(game, doc, cancel) {
+  const relative = doc.getElementById('relativeDrag');
+  const options = doc.getElementById('touchOptions');
+  const gain = doc.getElementById('touchGain');
+  const lock = doc.getElementById('touchLock');
+  game.relativeDrag = readSetting('qp-relative') === '1';
+  game.touchGain = verticalGain(readSetting('qp-touch-gain'));
+  game.touchLock = readSetting('qp-touch-lock') === '1';
+  if (!relative || !options || !gain || !lock) return;
+
+  relative.checked = game.relativeDrag;
+  options.hidden = !game.relativeDrag;
+  gain.value = String(game.touchGain);
+  lock.checked = game.touchLock;
+  // Changing the coordinate mapping invalidates the current thumb anchor.
+  relative.addEventListener('change', () => {
+    cancel();
+    game.relativeDrag = relative.checked;
+    options.hidden = !relative.checked;
+    writeSetting('qp-relative', Number(relative.checked));
+  });
+  gain.addEventListener('change', () => {
+    cancel();
+    game.touchGain = verticalGain(gain.value);
+    writeSetting('qp-touch-gain', game.touchGain);
+  });
+  lock.addEventListener('change', () => {
+    cancel();
+    game.touchLock = lock.checked;
+    writeSetting('qp-touch-lock', Number(lock.checked));
+  });
+}
 
 export function installInput(game, canvas, button) {
   const doc = canvas.ownerDocument;
@@ -35,6 +69,8 @@ export function installInput(game, canvas, button) {
     game.keys.clear();
     game.pointer.active = false;
   }
+
+  installTouchSettings(game, doc, cancel);
 
   function setPaused(paused) {
     cancel();
@@ -71,8 +107,7 @@ export function installInput(game, canvas, button) {
     canvas.focus();
   });
 
-  function aim(event, anchor = contact?.anchor) {
-    const rect = canvas.getBoundingClientRect();
+  function aim(event, rect, anchor = contact?.anchor) {
     if (!rect.width || !rect.height) return;
     const sx = game.W / rect.width;
     const sy = game.H / rect.height;
@@ -82,8 +117,8 @@ export function installInput(game, canvas, button) {
       // Rebase on the clamped target, even between simulation ticks. The
       // first movement away from a wall then takes effect immediately.
       const base = game.pointer.active ? game.pointer : game.player;
-      x = base.x + (event.clientX - anchor.x) * sx;
-      y = base.y + (event.clientY - anchor.y) * sy * TOUCH_VERTICAL_GAIN;
+      x = game.touchLock ? game.player.x : base.x + (event.clientX - anchor.x) * sx;
+      y = base.y + (event.clientY - anchor.y) * sy * game.touchGain;
       anchor.x = event.clientX;
       anchor.y = event.clientY;
     }
@@ -106,11 +141,12 @@ export function installInput(game, canvas, button) {
     event.preventDefault();
     canvas.focus();
     if (event.isTrusted) canvas.setPointerCapture(event.pointerId);
-    contact = { id: event.pointerId, intent, x: event.clientX, y: event.clientY };
+    const rect = canvas.getBoundingClientRect();
+    contact = { id: event.pointerId, intent, x: event.clientX, y: event.clientY, rect };
     if (game.relativeDrag && event.pointerType === 'touch')
       contact.anchor = { x: event.clientX, y: event.clientY };
     if (event.pointerType === 'mouse') rememberMouse(event);
-    if (intent === 'aim') aim(event);
+    if (intent === 'aim') aim(event, rect);
   });
 
   // Crossing the threshold consumes a tap permanently, even if the drag
@@ -122,6 +158,18 @@ export function installInput(game, canvas, button) {
     return beyondTap(event) || event.getCoalescedEvents?.().some(beyondTap);
   }
 
+  // A fixed-size challenge can rotate or move on screen without changing
+  // its model dimensions. Never reinterpret a pre-resize press as a serve.
+  function courtChanged(rect) {
+    const start = contact.rect;
+    return (
+      start.left !== rect.left ||
+      start.top !== rect.top ||
+      start.width !== rect.width ||
+      start.height !== rect.height
+    );
+  }
+
   canvas.addEventListener('pointermove', (event) => {
     if (contact && contact.id !== event.pointerId) return;
     if (!contact && game.challenge?.replay) return;
@@ -131,24 +179,24 @@ export function installInput(game, canvas, button) {
       if (!contact && lastX !== null && Math.hypot(event.clientX - lastX, event.clientY - lastY) <= 2) return;
       rememberMouse(event);
     }
+    if (!contact && (event.pointerType !== 'mouse' || event.buttons)) return;
+    const rect = canvas.getBoundingClientRect();
+    if (contact && courtChanged(rect)) return abortContact(event);
     if (contact && contact.intent !== 'aim' && moved(event)) {
       if (contact.intent !== 'serve') return release();
       contact.intent = 'aim';
     }
     if (current !== 'serve' && current !== 'aim') return;
-    if (!contact) {
-      if (event.pointerType === 'mouse' && !event.buttons) aim(event);
-      return;
-    }
-    if (contact.intent === 'aim') aim(event);
+    if (!contact || contact.intent === 'aim') aim(event, rect);
   });
 
   canvas.addEventListener('pointerup', (event) => {
     if (contact?.id !== event.pointerId) return;
+    const rect = canvas.getBoundingClientRect();
+    if (courtChanged(rect)) return abortContact(event);
     const { intent, anchor } = contact;
     const drag = moved(event);
     release();
-    const rect = canvas.getBoundingClientRect();
     if (
       event.clientX < rect.left ||
       event.clientX >= rect.right ||
@@ -160,7 +208,7 @@ export function installInput(game, canvas, button) {
     }
     const current = action();
     if ((intent === 'aim' || (intent === 'serve' && drag)) && (current === 'serve' || current === 'aim'))
-      aim(event, anchor);
+      aim(event, rect, anchor);
     else if (!drag && intent === current) activate(intent);
   });
 

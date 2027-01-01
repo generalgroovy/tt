@@ -13,24 +13,54 @@ const impacts = {
   warning: [115, 370, 0.23, 0.12]
 };
 const MAX_VOICES = 6;
+// The pair demonstrates direction. Single cues demonstrate the event itself.
+const previews = {
+  pair: { text: 'Serve, then paddle contact.', focus: 'Focus softens paddle contacts in play.' },
+  warning: { text: 'The boss is about to serve.', side: 1 },
+  shield: { text: 'A shield absorbed a miss.', side: -1 },
+  damage: { text: 'Health lost or a miss in Practice or Precision.', side: -1 },
+  target: { text: 'The ball passed through a gold ring.', side: 0 },
+  point: { text: 'The rival lost health.', side: 1 },
+  block: { text: 'The ball hit a block.', side: 0, focus: 'Focus silences blocks in play.' }
+};
 
 export function installSound(button) {
   const panel = document.getElementById('soundSettings');
   const volume = document.getElementById('soundVolume');
   const value = document.getElementById('volumeValue');
   const stereo = document.getElementById('stereoCues');
+  const focus = document.getElementById('focusAudio');
+  const choice = document.getElementById('cueChoice');
+  const status = document.getElementById('cueStatus');
+  const help = document.getElementById('infoPanel');
   const test = document.getElementById('testSound');
   const Context = window.AudioContext || window.webkitAudioContext;
   const saved = Number(readSetting('qp-volume'));
   let level = saved > 0 && saved <= 100 && saved % 5 === 0 ? saved : 80;
   let enabled = readSetting('qp-sound') !== 'off';
   let context, master;
+  let previewRequest = 0;
   const voices = new Set();
   const recent = new Map();
+  const selected = () => (Object.hasOwn(previews, choice?.value) ? choice.value : 'pair');
+
+  function describe(action = '') {
+    if (!status || button.hidden) return;
+    const name = selected();
+    const sample = previews[name];
+    const direction = name === 'pair' ? 'Left then right.' : ['Left.', 'Center.', 'Right.'][sample.side + 1];
+    const channel = stereo?.disabled ? 'Mono only.' : stereo?.checked ? direction : '';
+    const note = focus?.checked && sample.focus;
+    const message = enabled ? action : 'Muted. Raise the volume to preview.';
+    const text = [message, sample.text, channel, note].filter(Boolean).join(' ');
+    if (status.textContent !== text) status.textContent = text;
+  }
 
   function unavailable() {
     button.hidden = true;
     if (panel) panel.hidden = true;
+    if (status) status.textContent = 'Sound is unavailable in this browser. You can keep playing silently.';
+    previewRequest++;
     voices.clear();
     recent.clear();
     if (context && context.state !== 'closed') context.close?.()?.catch(() => {});
@@ -43,7 +73,14 @@ export function installSound(button) {
   }
 
   function silence() {
-    for (const voice of voices) voice.stop();
+    previewRequest++;
+    for (const voice of voices) {
+      try {
+        voice.stop();
+      } catch {
+        // The output may already have closed.
+      }
+    }
     voices.clear();
     recent.clear();
   }
@@ -61,6 +98,7 @@ export function installSound(button) {
     if (test) test.disabled = !enabled;
     if (master) master.gain.setTargetAtTime(percent / 100, context.currentTime, 0.005);
     if (!enabled) silence();
+    describe();
   }
 
   // Nothing in the model creates or resumes an AudioContext. Some browsers
@@ -76,6 +114,7 @@ export function installSound(button) {
         if (stereo && !context.createStereoPanner) {
           stereo.checked = false;
           stereo.disabled = true;
+          describe();
         }
       } catch {
         unavailable();
@@ -91,8 +130,12 @@ export function installSound(button) {
     }
   }
 
-  function cue(name, position = 0, delay = 0) {
+  function cue(name, position = 0, delay = 0, preview = false) {
     if (!enabled || document.hidden || context?.state !== 'running' || !Object.hasOwn(impacts, name)) return;
+    // Keep alerts clear in a dense rally. Explicit previews use the original
+    // effects so players can identify a sound before deciding to filter it.
+    const filtered = focus?.checked && !preview;
+    if (filtered && name === 'block') return;
     const start = context.currentTime + delay;
     // Keep headroom for damage and other decisions when many blocks break.
     if (voices.size >= (name === 'block' ? 3 : MAX_VOICES)) return;
@@ -107,7 +150,7 @@ export function installSound(button) {
       osc.frequency.setValueAtTime(from, start);
       osc.frequency.exponentialRampToValueAtTime(to, end);
       gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(peak, start + 0.004);
+      gain.gain.linearRampToValueAtTime(filtered && name === 'hit' ? peak / 2 : peak, start + 0.004);
       gain.gain.exponentialRampToValueAtTime(0.001, end - 0.003);
       gain.gain.linearRampToValueAtTime(0, end);
       osc.connect(gain);
@@ -153,19 +196,48 @@ export function installSound(button) {
   });
   if (stereo) {
     stereo.checked = readSetting('qp-stereo') === 'on';
-    stereo.addEventListener('change', () => writeSetting('qp-stereo', stereo.checked ? 'on' : 'off'));
+    stereo.addEventListener('change', () => {
+      writeSetting('qp-stereo', stereo.checked ? 'on' : 'off');
+      resetPreview();
+    });
   }
+  if (focus) {
+    focus.checked = readSetting('qp-audio-focus') === 'on';
+    focus.addEventListener('change', () => {
+      writeSetting('qp-audio-focus', focus.checked ? 'on' : 'off');
+      resetPreview();
+    });
+  }
+  function resetPreview() {
+    silence();
+    describe();
+  }
+  choice?.addEventListener('change', resetPreview);
+  help?.addEventListener('close', resetPreview);
   test?.addEventListener('click', async (event) => {
+    if (!enabled || document.hidden || !event.isTrusted) return;
+    silence();
+    const request = previewRequest;
+    const name = selected();
+    if (context?.state !== 'running') describe('Starting audio…');
     await unlock(event);
-    cue('serve', -1);
-    cue('hit', 1, 0.16);
+    if (request !== previewRequest || document.hidden || (help && !help.open)) return;
+    if (context?.state !== 'running') {
+      describe('Audio is paused. Try Preview sound again.');
+      return;
+    }
+    if (name === 'pair') {
+      cue('serve', -1, 0, true);
+      cue('hit', 1, 0.16, true);
+    } else cue(name, previews[name].side, 0, true);
+    describe('Preview.');
   });
   // Touch activation can arrive on release, after the initial pointerdown.
   document.addEventListener('pointerdown', unlock);
   document.addEventListener('pointerup', unlock, true);
   document.addEventListener('keydown', unlock);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) silence();
+    if (document.hidden) resetPreview();
   });
   window.addEventListener?.('pagehide', (event) => {
     if (!event.persisted) unavailable();

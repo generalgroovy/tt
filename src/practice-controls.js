@@ -115,7 +115,16 @@ export function installPractice(game) {
 
 export function controlMessage(game, practice = game.practice) {
   if (game.paused) return 'Paused · Resume when you are ready.';
-  if (game.challenge?.replay) return 'Replay · Watch your last attempt.';
+  const d = game.challenge;
+  if (d?.replay) return 'Replay · Seek or choose a key play to pause.';
+  if (d?.kind === 'survival')
+    return !d.started
+      ? 'Start when ready. Defend the left side.'
+      : game.bossEnemyServeBall
+        ? 'Watch the pink serve.'
+        : 'Return the incoming shot.';
+  if (d?.kind === 'precision')
+    return game.freeServe ? 'Aim through the ring. Serve when ready.' : 'Hit the centre for extra points.';
   if (game.bossEnemyServeBall) return 'Opponent serving · Get ready to return the ball.';
   if (practice.drill) {
     const { attempts, hits, last } = practice.drill;
@@ -147,6 +156,8 @@ export function installPracticeControls(game, canvas, input) {
       game.mode,
       game.paused,
       Boolean(game.challenge?.replay),
+      game.challenge?.kind,
+      game.challenge?.started,
       game.relativeDrag,
       game.freeServe,
       Boolean(game.bossEnemyServeBall),
@@ -162,13 +173,18 @@ export function installPracticeControls(game, canvas, input) {
     if (status.textContent !== instruction) status.textContent = instruction;
     panel.dataset.lesson = practice.active && !game.paused ? String(practice.step + 1) : '';
     $('angleAuto').setAttribute('aria-pressed', String(!game.player?.angleLocked));
-    $('serveButton').textContent = practice.drill
-      ? practice.drill.attempts === 10
-        ? 'Retry'
-        : practice.drill.attempts
-          ? 'Next'
+    $('serveButton').textContent =
+      game.challenge?.kind === 'survival'
+        ? game.challenge.started
+          ? 'Defend'
           : 'Start'
-      : 'Serve';
+        : practice.drill
+          ? practice.drill.attempts === 10
+            ? 'Retry'
+            : practice.drill.attempts
+              ? 'Next'
+              : 'Start'
+          : 'Serve';
     $('serveButton').disabled = !game.freeServe || locked() || Boolean(game.bossEnemyServeBall);
     $('pauseControl').textContent = game.paused ? 'Resume' : 'Pause';
     $('pauseControl').classList.toggle('resuming', game.paused);

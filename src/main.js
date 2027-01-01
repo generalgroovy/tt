@@ -1,3 +1,5 @@
+import { installReview } from './campaign.js';
+import { installReplay, advanceSeek } from './replay-controls.js';
 import { installDuels } from './duel-controls.js';
 import { installCheckpoint } from './checkpoint.js';
 import { Game } from './game.js';
@@ -7,7 +9,7 @@ import { installPracticeControls } from './practice-controls.js';
 import { installUpgradeControls } from './upgrade-controls.js';
 import { installSound } from './audio.js';
 import { createClock } from './timing.js';
-import { installSettings, syncScoreboard } from './interface.js';
+import { installCues, installSettings, syncRecord, syncScoreboard } from './interface.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -17,9 +19,11 @@ const input = installInput(game, canvas, $('actionButton'));
 const syncControls = installPracticeControls(game, canvas, input);
 const syncUpgrades = installUpgradeControls(game, canvas);
 const advance = createClock(game);
-game.cue = installSound($('soundButton'));
+game.cue = installCues(game, installSound($('soundButton')));
 installSettings(game, input);
+installReview(game);
 installCheckpoint(game, $('continueButton'));
+const syncPlayback = installReplay(game, input);
 const showResult = installDuels(game, input, returnHome);
 
 let lastMode,
@@ -37,7 +41,7 @@ function resize() {
     previousViewport !== undefined &&
     previousViewport !== wide &&
     game.mode === 'playing' &&
-    !game.freeServe &&
+    (!game.freeServe || game.challenge?.started) &&
     !game.practiceMode &&
     !starting
   )
@@ -83,7 +87,8 @@ function syncMode() {
   $('home').hidden = !home;
   $('match').hidden = home || game.mode === 'upgrade';
   if (home) {
-    $('bestScore').textContent = String(game.best).padStart(6, '0');
+    if (game.mode !== 'title') game.archiveRun?.(game.mode);
+    syncRecord(game);
     $('result').hidden = game.mode === 'title';
     const end = game.mode === 'victory' ? 'Victory' : 'Run ended';
     $('result').textContent =
@@ -98,6 +103,7 @@ function syncMode() {
 }
 
 function returnHome() {
+  if (game.mode === 'playing') game.archiveRun?.('left');
   game.saveBest();
   game.paused = false;
   game.challenge = null;
@@ -123,9 +129,11 @@ window.addEventListener('resize', resize);
 function frame(now) {
   try {
     syncMode();
+    if (advanceSeek(game)) dirty = true;
     const steps = advance(now, game.challenge?.replay ? game.challenge.rate : game.speed);
     syncMode();
     syncControls();
+    syncPlayback();
     syncUpgrades();
     if (!$('match').hidden) {
       syncScoreboard(game);

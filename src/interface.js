@@ -6,18 +6,47 @@ const put = (id, value) => {
   if (element.textContent !== value) element.textContent = value;
 };
 
+// Audio and captions receive the same semantic cue, even on a silent device.
+// A brief priority window keeps routine points from hiding a boss warning.
+export function installCues(game, sound) {
+  const words = {
+    warning: 'Boss serving',
+    shield: 'Shield used',
+    damage: 'Health lost',
+    target: 'On target',
+    point: 'Point scored'
+  };
+  return (name, ...args) => {
+    sound?.(name, ...args);
+    if (!game.captions || !words[name]) return;
+    if (name === 'point' && game.caption?.urgent && game.caption.until > game.clock) return;
+    const miss = name === 'damage' && (game.practiceMode || game.challenge?.kind === 'precision');
+    game.caption = { text: miss ? 'Missed' : words[name], until: game.clock + 0.9, urgent: name !== 'point' };
+  };
+}
+
+export function syncRecord(game) {
+  const aid = game.recoveryAid;
+  put('recordType', aid ? 'Best with recovery' : 'Best score');
+  put('bestScore', String(aid ? game.assistedBest : game.best).padStart(6, '0'));
+}
+
 export function installSettings(game, input) {
   const info = $('infoPanel');
   $('infoButton').addEventListener('click', () => {
     input.setPaused(true);
     const tip = $('fieldNote');
+    $('openReview').hidden = !game.reviewAvailable;
     tip.hidden = game.mode !== 'playing' || game.practiceMode;
-    if (!tip.hidden) tip.textContent = game.scale().name + ' · ' + (game.dialogue?.text || game.scale().text);
+    if (!tip.hidden)
+      tip.textContent =
+        game.challenge?.rules.brief ?? game.scale().name + ' · ' + (game.dialogue?.text || game.scale().text);
     info.showModal();
     info.scrollTop = 0;
   });
   for (const [id, key] of [
-    ['relativeDrag', 'qp-relative'],
+    ['captions', 'qp-captions'],
+    ['recoveryAid', 'qp-recovery'],
     ['contrast', 'qp-contrast']
   ]) {
     const field = $(id);
@@ -25,6 +54,7 @@ export function installSettings(game, input) {
     field.addEventListener('change', () => {
       game[id] = field.checked;
       writeSetting(key, field.checked ? '1' : '0');
+      if (id === 'recoveryAid') syncRecord(game);
       game.redraw?.();
     });
   }
@@ -68,13 +98,14 @@ export function installSettings(game, input) {
 }
 
 export function roundName(g) {
-  if (g.challenge)
-    return (
-      (g.challenge.replay ? 'Replay' : g.bossPhase === 'defense' ? 'Defend' : 'Duel') +
-      ' · ' +
-      g.challenge.seconds +
-      's'
-    );
+  if (g.challenge) {
+    const d = g.challenge;
+    let name = d.rules.short;
+    if (d.kind === 'rush') name = 'Boss ' + Math.min(d.bosses + 1, 3) + '/3';
+    if (d.replay) name = 'Replay';
+    else if (d.kind === 'duel' && g.bossPhase === 'defense') name = 'Defend';
+    return name + ' · ' + d.seconds + 's';
+  }
   if (g.practice.drill) return 'Returns';
   if (g.practiceMode) return 'Practice';
   if (g.level < 0) return 'Training ' + (g.level + 6) + '/5';
@@ -87,7 +118,14 @@ export function syncScoreboard(g) {
   const replay = g.challenge?.replay;
   const playback = $('playback');
   if (playback.hidden === Boolean(replay)) playback.hidden = !replay;
-  if (replay) $('timeline').value = g.challenge.ticks / replay.ticks;
+  const d = g.challenge;
+  const caption = g.captions && g.caption && g.caption.until > g.clock && !g.paused;
+  if ($('cueCaption').hidden === Boolean(caption)) $('cueCaption').hidden = !caption;
+  put('cueCaption', caption ? g.caption.text : '');
+  const rings = d?.kind === 'precision',
+    survival = d?.kind === 'survival';
+  const review = Boolean(replay);
+  if ($('curtain').classList.contains('review') !== review) $('curtain').classList.toggle('review', review);
   put('round', roundName(g));
   put(
     'score',
@@ -97,10 +135,24 @@ export function syncScoreboard(g) {
         ? 'Targets ' + g.practice.targets
         : String(g.score).padStart(6, '0')
   );
-  put('selfHp', practice ? '∞' : String(g.player.hp) + '/' + g.mods.maxHp);
-  put('rivalHp', practice ? '∞' : String(Math.max(0, g.enemy.hp)) + '/' + g.enemy.maxHp);
+  put('selfHp', practice || rings ? '∞' : String(g.player.hp) + '/' + g.mods.maxHp);
+  put('rivalLabel', rings ? 'Rings' : survival ? 'Returns' : 'Rival');
+  put(
+    'rivalHp',
+    rings
+      ? d.targets + '/8'
+      : survival
+        ? String(d.returns)
+        : practice
+          ? '∞'
+          : String(Math.max(0, g.enemy.hp)) + '/' + g.enemy.maxHp
+  );
   const self = (100 * g.player.hp) / g.mods.maxHp + '%';
-  const rival = (100 * Math.max(0, g.enemy.hp)) / g.enemy.maxHp + '%';
+  const rival = rings
+    ? (100 * d.targets) / 8 + '%'
+    : survival
+      ? (100 * d.ticks) / d.limit + '%'
+      : (100 * Math.max(0, g.enemy.hp)) / g.enemy.maxHp + '%';
   if ($('selfBar').style.width !== self) $('selfBar').style.width = self;
   if ($('rivalBar').style.width !== rival) $('rivalBar').style.width = rival;
   const shieldCount = g.mods.phaseShields + g.mods.shield;
@@ -108,14 +160,19 @@ export function syncScoreboard(g) {
     ? g.practice.drill.hits + ' returns in ' + g.practice.drill.attempts + ' shots'
     : practice
       ? 'Practice. Targets ' + g.practice.targets
-      : (g.challenge ? 'Duel ' + g.bossPhase : roundName(g)) +
-        '. Your health ' +
-        g.player.hp +
-        '. Rival ' +
-        Math.max(0, g.enemy.hp) +
-        '. Shields ' +
-        shieldCount;
+      : rings
+        ? 'Rings hit ' + d.targets + ' of eight'
+        : survival
+          ? 'Returns ' + d.returns + '. Lives ' + g.player.hp
+          : (d ? d.rules.name + ' ' + g.bossPhase : roundName(g)) +
+            '. Your health ' +
+            g.player.hp +
+            '. Rival ' +
+            Math.max(0, g.enemy.hp) +
+            '. Shields ' +
+            shieldCount;
   put('announcer', report);
+  $('reviewNow').hidden = !(g.paused && g.campaign?.current);
   $('switchDrill').hidden = !(g.paused && practice);
   put('switchDrill', g.practice.drill ? 'Aim practice' : 'Return drill');
   const clear = g.mode === 'cleared';
@@ -123,12 +180,28 @@ export function syncScoreboard(g) {
   if ($('menuButton').hidden === g.paused) $('menuButton').hidden = !g.paused;
   put(
     'menuButton',
-    g.challenge ? 'Leave duel' : practice ? 'Return to menu' : 'End rally and return to menu'
+    replay
+      ? 'Exit replay'
+      : g.challenge
+        ? d.kind === 'duel'
+          ? 'Leave duel'
+          : 'Leave challenge'
+        : practice
+          ? 'Return to menu'
+          : 'End rally and return to menu'
   );
   put('stateLabel', clear ? 'Round clear' + (g.recovered ? ' · +' + g.recovered + ' HP' : '') : 'Paused');
   const note = g.notes.at(-1),
     shield = g.mods.phaseShields + g.mods.shield;
   const load = Math.round((Math.abs(g.spinIntent) / 1.18) * 100);
   const detail = load ? 'Spin ' + load + '%' : shield ? 'Shield ×' + shield : '';
-  put('eventText', g.paused || practice ? '' : note?.text || detail);
+  const context =
+    replay && d.seekTo != null
+      ? 'Seeking…'
+      : replay
+        ? d.rules.name
+        : g.assisted && !d && !practice && (g.paused || g.freeServe)
+          ? 'Recovery on'
+          : '';
+  put('eventText', context || (g.paused || practice ? '' : note?.text || detail));
 }
