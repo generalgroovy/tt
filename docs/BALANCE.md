@@ -5,7 +5,8 @@ Run from the game root with Node.js 22 or newer.
 ```sh
 node tests/balance.cjs 3
 node tests/balance.cjs --opening 3
-node tests/balance.cjs --campaign 1
+node tests/balance.cjs --campaign 8
+node tests/balance.cjs --campaign 8 --aid
 node --test tests/balance.test.cjs
 ```
 
@@ -21,7 +22,36 @@ The [test driver](../tests/balance.cjs) serves immediately and steers with Up an
 
 **Long campaign** uses the same controller and keeps playing until victory, death or 1,800 simulated seconds. A timeout only means the test ran out of steps.
 
-## Measurements from the tuning pass
+Use `--aid` with `--opening` or `--campaign` to restore health to its cap after each successful clear. Standard recovery adds at most 1 HP after a regular round and 2 HP after a boss. Both modes require surviving both boss phases on one health pool.
+
+Read the diagnostic output as follows.
+
+- `fights` counts rounds entered including training. `bosses` is the subset of those rounds with a boss. A second phase adds no new round. After a victory the model advances to level 101.
+- `lossStartHp` and `lossMaxHp` describe the start of the fatal fight, after upgrades. `lossDamage` counts HP loss events during it. A healing block can make the count exceed starting HP. These three fields are empty for successful runs and timeouts.
+- A long campaign can incur more total damage simply by reaching more levels. Compare matched court and seed pairs, then inspect the final fight separately.
+
+## Paired campaign study
+
+The two eight-trial commands above play `balance-1` through `balance-8` on each of three courts. The 24 matched pairs ran to victory or defeat, with no timeouts. The controller used the same decision rules and starting seeds for both recovery settings. All standard runs matched the original measurements from a separate eight-seed reference run at commit `bf7a8ab`.
+
+| Court | Wins, standard → full recovery | Reached level 100, standard → full recovery | Median rounds cleared, standard → full recovery |
+| --- | --- | --- | --- |
+| 1366 × 600 | 0/8 → 3/8 | 0/8 → 3/8 | 55 → 90 |
+| 844 × 293 | 1/8 → 5/8 | 1/8 → 6/8 | 62 → 106 |
+| 390 × 583 | 0/8 → 5/8 | 0/8 → 8/8 | 70.5 → 106 |
+| All courts | 1/24 → 13/24 | 1/24 → 17/24 | 65 → 106 |
+
+Rounds cleared include five training rounds. A complete run clears 106 rounds. The median for an even sample averages the middle two counts. For these completed trials, subtract one from `fights` on losses to exclude the fatal round.
+
+**Carry-over damage is a real obstacle for this controller.** In 22 of 23 standard defeats, the final round began below maximum HP. Seven desktop runs ended at levels 44–62. All eight portrait runs ended at levels 59–84. A player struggling with a long campaign can try full recovery without changing ball speed, contact rules or the opponent.
+
+**Boss fights remain difficult.** Standard runs ended in defeat in 8 of 153 boss encounters and 15 of 1,355 other rounds. With full recovery the controller died in 10 of 239 boss encounters and 1 of 2,061 other rounds. Four aided runs ended at level 100. The two samples reach different mixes of levels. These pooled counts alone cannot isolate a change in boss difficulty.
+
+**Matching the seed does not guarantee identical later fights.** Full recovery took the controller farther in 22 pairs, equally far in one and less far in one. On the 844 × 293 court, `balance-8` won the standard campaign and lost the aided one at level 70. Tracing both runs showed different upgrade offers after level 16. At 10/12 HP the controller took `phaseguard`. At 12/12 it took `boots`. The [draft logic](../src/upgrade-model.js) filters rewards by current usefulness, which can change subsequent choices and random draws.
+
+These are repeatable observations of one steering strategy. The sample cannot demonstrate human completion rates, unavoidable misses or the ideal difficulty setting.
+
+## Measurements from the earlier tuning pass
 
 At level 100, a fast ball could reach a portrait player's paddle before the controller's next input. The new rules limit incoming speed using court width, give the opponent a short commitment to its last prediction and lower late boss health. Player serve upgrades no longer accelerate neutral and boss serves.
 
@@ -39,4 +69,10 @@ Across the 72 isolated fights the controller cleared 71, with one desktop final 
 
 **Accumulated damage matters.** Across three longer runs using `balance-1`, the same controller lost at level 44 on desktop, 78 in landscape and 60 in portrait. Immediate choices and precise tracking favor this controller while its lack of deliberate spin and horizontal movement limits it. These results do not establish human win rates, full-campaign difficulty or comfort on a physical phone.
 
-For a human playtest, record misses after an automatic serve separately from misses after a close block deflection. Check the first boss, linked-ball fights and the final boss in both orientations. Compare actual attempts and abandoned rounds alongside controller timings before adjusting the caps again.
+## Human playtest protocol
+
+1. Note the device, orientation, control method, movement sensitivity, game speed and recovery setting. Keep the setup steady within each pair of attempts. Alternate which recovery setting comes first across players.
+2. Warm up with ten return shots. Record the number returned, accidental serves and any times a thumb obscures the paddle.
+3. During campaign play record HP and shields at the start of each boss. Separate misses after automatic serves from misses after close deflections and damage from hazards. Record the phase of a boss loss.
+4. Compare retries, voluntarily abandoned runs and the reasons players give for stopping. Ask what they could see and hear immediately before a miss. Test both orientations and include first-time players.
+5. Distinguish repeated attempts by one person from results across different players. Campaign layouts vary in ordinary play, so record upgrade choices and avoid attributing one lucky run to a single setting.

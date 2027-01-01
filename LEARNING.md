@@ -24,14 +24,16 @@ To debug, set breakpoints in `activate`, `launchFreeServe` and `firstBlockContac
 | 6 | [upgrade-model.js](src/upgrade-model.js), [upgrade-controls.js](src/upgrade-controls.js) | Legal rewards, previews, caps and native keyboard-accessible choices |
 | 7 | [storage.js](src/storage.js), [checkpoint.js](src/checkpoint.js) | Fallible storage access, validating data and replaying reward IDs |
 | 8 | [random.js](src/random.js), [duel.js](src/duel.js), [duel-controls.js](src/duel-controls.js) | Game random stream, fixed court, time limit, recording, validation, links and personal records |
-| 9 | [tests](tests), [CI](.github/workflows/browser-quality.yml), [assets](assets), [docs](docs) | Test doubles, browser flows, deployment inputs and historical reviews |
+| 9 | [challenges.js](src/challenges.js), [replay-controls.js](src/replay-controls.js), [replay-library.js](src/replay-library.js) | Mode-specific rules, replay navigation and bounded history |
+| 10 | [campaign.js](src/campaign.js) | Read-only observations of fights, per-round statistics and an optional report |
+| 11 | [tests](tests), [CI](.github/workflows/browser-quality.yml), [assets](assets), [docs](docs) | Test doubles, browser flows, deployment inputs and historical reviews |
 
 `app.js` and `bootstrap.js` are older entry URLs that import the same main module. The previous overhaul, polish and hotfix URLs are retained for existing imports. Rules are defined on the Game class. The old installation order no longer chooses which function wins.
 
 ## State and execution
 
 ```text
-title ── Daily duel ──► playing ──► duel-result ──► retry, replay or title
+title ── Daily challenges ──► playing ──► duel-result ──► retry, replay or title
 title ── Start, Practice or Continue ──► playing
                                           ├─ Pause ⇄ Resume
                                           ├─ player health depleted ──► gameover
@@ -59,7 +61,7 @@ sync controls and draw the latest state
 - **Spin.** A perpendicular acceleration bends velocity. Charge, paddle motion, hit offset and tilt affect the return. The sign of travel is tracked independently of the last hitter. A split can inherit ownership while traveling in a different direction. The guide deliberately omits later rebounds, field noise and future obstacle movement.
 - **Collision.** Divide motion into up to nine substeps. For each block, reject a disjoint swept bounding box, then test rectangle faces and circular corners. Choose the smallest contact fraction in [0, 1]. For incoming velocity `v` and unit normal `n`, use `v − 2(v·n)n`. A tiny separation prevents immediate repetition. Paddle tests use a segment in paddle-local coordinates against an expanded box. Rapid rotation remains an approximation.
 - **Collections.** Scoring can replace the entire ball array, so iteration uses a snapshot and verifies membership. New split balls wait for their own update. Portals can link blocks cyclically.
-- **Progress.** Preview a reward on copies of modifiers and player state, apply the same caps as the real choice, and omit exhausted options. A lone score grant advances automatically through the same save path as a manual choice. A checkpoint stores only level, score, HP, shields and upgrade IDs. Replaying a validated list rebuilds the modifiers. This avoids serializing the object graph or storing executable behavior.
+- **Progress.** Preview a reward on copies of modifiers and player state, apply the same caps as the real choice, and omit exhausted options. A lone score grant advances automatically through the same save path as a manual choice. A checkpoint stores level, score, HP, shields, upgrade IDs and an optional full recovery flag. Replaying a validated list rebuilds the modifiers. This avoids serializing the object graph or storing executable behavior.
 - **Court geometry.** CSS reserves the scoreboard and control deck. ResizeObserver measures the remaining rectangle. Game units follow CSS pixels where possible, and device density changes only backing resolution. On short courts the paddle is limited to 55% of playable height. Shrinking a court can temporarily leave excess obstacles until they break.
 
 ## Reproduce a duel
@@ -72,7 +74,36 @@ Read [random.js](src/random.js), [duel.js](src/duel.js) and [duel-controls.js](s
 4. Playback restores the same layout, launches from pose zero and replaces only the player movement step. Unchanged poses carry forward. Increasing playback speed changes the number of fixed steps per real second. Nothing changes the length of a physics step.
 5. The first terminal outcome closes the fight. At most 7,200 steps fit in 60 simulated seconds. The browser validates the record, then compares final tick, outcome and score after playback. A mismatch is reported and cannot overwrite a personal best.
 
-This design trades more local storage than a stream of key presses for independence from pointer sampling, screen sizes and key mappings. Up to 7,201 pose rows fit in one attempt. Replays are bounded, versioned and local. The comparison detects mismatches in the checked fields, without guaranteeing that every intermediate frame or every browser engine agrees. Change `RULESET` when altering replay semantics and update validation of versioned best keys in the same patch.
+This design trades more local storage than a stream of key presses for independence from pointer sampling, screen sizes and key mappings. Up to 7,201 pose rows fit in a 60-second Duel. Replays are bounded, versioned and local. The comparison detects mismatches in the checked fields, without guaranteeing that every intermediate frame or every browser engine agrees. Change `RULESET` when altering replay semantics and update validation of versioned best keys in the same patch.
+
+## Add a challenge without breaking an old recording
+
+Read [challenges.js](src/challenges.js) with [challenges.test.cjs](tests/challenges.test.cjs). `FORMATS` holds the label and duration. `limitFor` converts seconds to fixed ticks. A new code uses the mode, ruleset, court and code as the seed. The original Duel keeps its old seed, URL and score key. An absent mode defaults to `duel`. An unrecognised value makes the link invalid.
+
+- **Boss rush** uses the boss rules, then intercepts a clear. `nextBoss` moves to the next encounter on the same clock, restores 1 HP up to the cap, builds a new field and starts a warning. A normal campaign upgrade or checkpoint must never run here.
+- **Precision** has a target and no blocks. `crossRing` finds the height where the moving ball crossed the ring's x coordinate. Interpolate between the old and new positions to catch a shot that traverses the whole gate in a single substep. The inner third earns the centre award. Every crossing ends that shot. A held follow-up ball still uses time, so record each later release as `[tick, spin]` and reapply it after the corresponding step.
+- **Survival** uses `queueFeed` to select successive launch and aim positions. It borrows the rival's windup state. A return scores once and consumes the ball. A miss takes one life. Expiration wins only if the player survived that step.
+
+At 120 Hz, Precision and Survival permit 5,400 ticks, Duel 7,200 and Boss rush 10,800. The maximum possible pose count is the mode's tick limit plus one for the starting pose. Validate bounds against the selected mode. A recording accepts at most 512 markers and at most 512 later serves. Markers retain one event per recorded tick. If a point triggers a phase change on the same tick, the later event can replace the point.
+
+### Trace a backward seek
+
+1. Open a recording and choose a Key play from before the current position. [replay-controls.js](src/replay-controls.js) targets 60 ticks before that event, clamped to the first and last playable ticks. The result screen is one step beyond the end of the slider.
+2. `seekReplay` pauses. A forward jump continues from the current state. A backward jump recreates the challenge from the same seed and restores the playback rate. It keeps focus on the controls.
+3. `advanceSeek` suppresses cues while simulating. It checks a 6 ms budget every 32 ticks and yields to the next animation frame as necessary. This is a soft budget. A single batch can run longer on slower hardware. Once the target is reached the court remains visible and paused.
+4. Resume and compare the terminal tick, score and outcome. Check `qp-duel-best` and `qp-last-duel` before and after. Neither should change. [The browser test](tests/browser-arcade.cjs) does this across a reload and verifies removal of recordings separately.
+
+[replay-library.js](src/replay-library.js) keeps the 20 score entries and last recording in local storage. A separate [IndexedDB](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API/Using_IndexedDB) transaction reads, validates, updates and trims the best recordings to 12. Separating the stores lets you keep the small score history when deleting replays. Simulate a database failure and verify the current tab still has a recording.
+
+## Trace a campaign report
+
+[CampaignLog](src/campaign.js) observes the first serve of each round, elapsed simulation steps, returns, shields, actual damage and recovery. `hurtPlayer` checks immunity and shields before recording HP loss. `clear` captures the result after healing. The report can therefore distinguish a round that lost and recovered 1 HP from a perfect round, even when both end at full health.
+
+The new-run preference is copied into `game.assisted` at the boundary. [checkpoint.js](src/checkpoint.js) restores that choice explicitly. A missing flag means standard recovery. Continue starts a new log with the resumed flag and the existing score. The log stays out of the random stream, upgrade decisions and playback. Compare [the campaign tests](tests/campaign.test.cjs) with [the matched simulations](docs/BALANCE.md) to see why standard runs should remain reproducible while aided runs may get different draft offers.
+
+### Follow a cue without speakers
+
+`installCues` in [interface.js](src/interface.js) sends one event to the audio system and to the optional caption. A point cannot displace an urgent caption during its short lifetime. Muting changes the audio path only. Compare the model test for a silent warning with [the offline audio test](tests/audio-browser.cjs) and [the visual audit](tests/browser-access.cjs). They measure different parts of the experience.
 
 ## Tune a return
 
@@ -100,5 +131,7 @@ Campaigns vary by default. Local records are editable. A public competition woul
 | 6. Restore progress and add effects | Reload after a choice and compare score, HP, relics and the held serve. Block storage and repeat play |
 | 7. Record and replay a duel | Rotate, disable effects, watch at 0.5× and 1.5×, then check ticks, result and score |
 | 8. Separate presentation from gameplay | Render offline with stereo on, then mute and verify zero output without changing the model |
+| 9. Add new formats and seek | Run all eight mode and court combinations. Seek backward and forward, resume and compare the final tick, score and result |
+| 10. Separate recovery options and record damage | Continue an older save after enabling recovery. It uses standard rules. Compare a shield save, a miss and a healed spike in the report |
 
 **Exercises.** Add a 70% time setting and prove one real second advances 84 fixed steps. Add a sixth practice target position and prove an inbound crossing leaves the count unchanged. Finally, add a reward that restores two HP up to the cap and prove a full-health player cannot be offered it. Keep each experiment in its own branch and use the smallest failing test first.
