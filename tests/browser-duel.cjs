@@ -83,7 +83,19 @@ async function run(browser, url, width, height, format) {
     await page.goto(url + '#duel=FROM-LINK&court=' + format);
     await expect(el('duelCode')).toHaveValue('FROM-LINK');
     await page.keyboard.press('Escape');
-    await el('practiceButton').click();
+    // Hold the first key in the same task as the practice click. No frame
+    // can run in between. The initial mode sync must preserve this input.
+    const focus = await page.evaluate(() => {
+      document.getElementById('practiceButton').click();
+      const receiver = document.activeElement;
+      receiver.dispatchEvent(
+        new KeyboardEvent('keydown', { code: 'ArrowDown', key: 'ArrowDown', bubbles: true, cancelable: true })
+      );
+      return receiver.id;
+    });
+    assert.equal(focus, 'game');
+    await expect(el('practiceStatus')).toContainText('Tilt');
+    await page.keyboard.up('ArrowDown');
     await el('pauseControl').click();
     await el('switchDrill').click();
     await expect(el('practiceStatus')).toContainText('ten shots');

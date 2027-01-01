@@ -70,12 +70,15 @@ game.beforeRound = () => {
   starting = true;
   resize();
   starting = false;
+  canvas.focus({ preventScroll: true });
 };
 function syncMode() {
   if (game.mode === lastMode) return;
   lastMode = game.mode;
   document.body.dataset.mode = game.mode;
-  input.cancel();
+  // beforeRound already cleared old input. A new key may be held by the
+  // time this first animation frame runs, especially after Practice opens.
+  if (game.mode !== 'playing') input.cancel();
   const home = ['title', 'victory', 'gameover'].includes(game.mode);
   $('home').hidden = !home;
   $('match').hidden = home || game.mode === 'upgrade';
@@ -90,7 +93,6 @@ function syncMode() {
     showResult();
   } else if (game.mode === 'playing') {
     resize();
-    canvas.focus({ preventScroll: true });
   }
   dirty = true;
 }
